@@ -50,7 +50,10 @@ package final class ConsoleViewController: UIViewController, UISearchResultsUpda
             navigationItem.searchController = search
             navigationItem.preferredSearchBarPlacement = .integratedButton
             navigationItem.searchBarPlacementAllowsToolbarIntegration = false
-            navigationItem.rightBarButtonItem = navigationItem.searchBarPlacementBarButtonItem
+            // iOS 26 only accepts the placement item in a UIToolbar.
+            if #available(iOS 27.0, *) {
+                navigationItem.rightBarButtonItem = navigationItem.searchBarPlacementBarButtonItem
+            }
         } else {
             navigationItem.rightBarButtonItem = UIBarButtonItem(
                 systemItem: .search,

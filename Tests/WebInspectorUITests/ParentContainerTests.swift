@@ -1364,7 +1364,13 @@ struct ParentContainerTests {
         let height = prompt.bounds.height
         if #available(iOS 26.0, *) {
             #expect(controller.navigationItem.preferredSearchBarPlacement == .integratedButton)
-            #expect(controller.navigationItem.rightBarButtonItem === controller.navigationItem.searchBarPlacementBarButtonItem)
+            #expect(controller.navigationItem.searchController != nil)
+            #expect(!controller.navigationItem.searchBarPlacementAllowsToolbarIntegration)
+            if #available(iOS 27.0, *) {
+                #expect(controller.navigationItem.rightBarButtonItem === controller.navigationItem.searchBarPlacementBarButtonItem)
+            } else {
+                #expect(controller.navigationItem.rightBarButtonItem == nil)
+            }
         }
         editor.text = "const result = 6 * 7;\nresult"
         prompt.textViewDidChange(editor)
