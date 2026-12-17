@@ -19,7 +19,7 @@ The command creates a draft and tag pinned to the full SHA, or reuses them when 
 
 ## Validation and publication
 
-The Release workflow replaces the former Release Validation workflow and keeps its full Native runtime coverage. It calls the shared CI with `all_native_runtimes: true`: Native compatibility tests run on every supported installed runtime, and workspace tests run on the latest OS. Both test paths check out the approved SHA. CI script tests run at the workflow's revision so they cover the publication automation in use. Separate release runs do not cancel each other's CI.
+Release and ordinary CI use the same runtime selection. Native tests run on the newest supported, available runtime in each installed iOS major version. Workspace tests run on the latest OS. Both test paths check out the approved SHA. CI script tests run at the workflow's revision so they cover the publication automation in use. Separate release runs do not cancel each other's CI.
 
 Only the final publish job has `contents: write`, and it runs the release script from the workflow's `main` commit. Tests receive no release secret. Publication uses `GITHUB_TOKEN` by default.
 

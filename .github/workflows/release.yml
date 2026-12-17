@@ -45,7 +45,6 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       revision: ${{ inputs.target_sha }}
-      all_native_runtimes: true
 
   publish:
     name: Publish verified draft
