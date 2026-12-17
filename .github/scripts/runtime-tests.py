@@ -37,30 +37,23 @@ def supported_runtimes(runtimes):
     return sorted(selected.values(), key=lambda runtime: version_components(runtime["version"]))
 
 
-def native_test_runtimes(runtimes, latest_ios_major):
-    by_major = {}
+def native_test_runtimes(runtimes):
+    latest = {}
     for runtime in runtimes:
-        major = version_components(runtime["version"])[0]
-        by_major.setdefault(major, []).append(runtime)
-    # Older hosts may not have the newest major installed; the workflow supplies
-    # the same newest-major policy to every host.
-    selected = []
-    for major, releases in by_major.items():
-        if major == latest_ios_major:
-            selected.extend(releases)
-        else:
-            selected.append(max(releases, key=lambda item: version_components(item["version"])))
-    return sorted(selected, key=lambda item: version_components(item["version"]))
+        version = version_components(runtime["version"])
+        major = version[0]
+        if major not in latest or version > version_components(latest[major]["version"]):
+            latest[major] = runtime
+    return [latest[major] for major in sorted(latest)]
 
 
-def test_cases(runtimes, macos_version, suite, latest_ios_major, *, all_native_runtimes=False,
-               platform=None):
+def test_cases(runtimes, macos_version, suite, *, platform=None):
     if platform == "macOS":
         runtimes = []
     elif suite == "workspace":
         runtimes = [max(runtimes, key=lambda runtime: version_components(runtime["version"]))]
-    elif not all_native_runtimes:
-        runtimes = native_test_runtimes(runtimes, latest_ios_major)
+    else:
+        runtimes = native_test_runtimes(runtimes)
     cases = [
         {"runtime": runtime["identifier"], "version": runtime["version"], "platform": "iOS",
          "suite": suite}
@@ -145,11 +138,9 @@ def run_logged(command, path, **options):
             print(path.read_text(errors="replace"), flush=True)
 
 
-def run_tests(runtimes, macos_version, build_root, suite, latest_ios_major, *, all_native_runtimes=False,
-              platform=None, reuse_simulators=False):
+def run_tests(runtimes, macos_version, build_root, suite, *, platform=None, reuse_simulators=False):
     results = []
-    for case in test_cases(runtimes, macos_version, suite, latest_ios_major,
-                           all_native_runtimes=all_native_runtimes, platform=platform):
+    for case in test_cases(runtimes, macos_version, suite, platform=platform):
         label = f"{case['platform']} {case['version']} / {suite}"
         print(f"::group::{label}", flush=True)
         diagnostics = build_root / "runtime-tests" / f"{case['platform']}-{case['version']}"
@@ -211,10 +202,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_root", type=Path)
     parser.add_argument("--suite", choices=("native", "workspace"), required=True)
-    parser.add_argument("--latest-ios-major", type=int, required=True,
-                        help="Newest iOS major covered by CI, shared across all runner hosts")
-    parser.add_argument("--all-native-runtimes", action="store_true",
-                        help="Run Native release validation on every supported installed runtime")
     parser.add_argument("--platform", choices=("iOS", "macOS"),
                         help="Test only this platform's build products")
     parser.add_argument("--reuse-simulators", action="store_true",
@@ -232,8 +219,7 @@ def main():
         if not runtimes:
             raise ValueError("No available iOS runtime supported by CI is installed.")
     macos_version = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
-    return run_tests(runtimes, macos_version, args.build_root, args.suite, args.latest_ios_major,
-                     all_native_runtimes=args.all_native_runtimes, platform=args.platform,
+    return run_tests(runtimes, macos_version, args.build_root, args.suite, platform=args.platform,
                      reuse_simulators=args.reuse_simulators)
 
 

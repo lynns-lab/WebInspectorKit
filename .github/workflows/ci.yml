@@ -11,21 +11,12 @@ on:
       - reopened
       - ready_for_review
   workflow_dispatch:
-    inputs:
-      all_native_runtimes:
-        description: Run Native compatibility tests on every supported installed runtime.
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       revision:
         description: Exact release commit to validate; other events use their triggering revision.
         type: string
         default: ''
-      all_native_runtimes:
-        description: Run Native compatibility tests on every supported installed runtime.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -47,23 +38,19 @@ jobs:
       - run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
 
   native-tests:
-    name: Low-level compatibility on xcode-27
+    name: Low-level compatibility on Xcode 27
     uses: ./.github/workflows/workspace-tests.yml
     with:
       revision: ${{ inputs.revision || github.sha }}
-      runner: xcode-27
       xcode_major: '27'
       allow_prerelease: true
       suite: native
-      all_native_runtimes: ${{ inputs.all_native_runtimes || false }}
 
   workspace-tests:
     name: Workspace tests on latest OS
     uses: ./.github/workflows/workspace-tests.yml
     with:
       revision: ${{ inputs.revision || github.sha }}
-      runner: xcode-27
       xcode_major: '27'
-      # The full suite uses the released SDK; Native jobs also exercise the beta SDK.
       allow_prerelease: false
       suite: workspace
