@@ -120,6 +120,8 @@ let package = Package(
         .target(
             name: "WebInspectorNativeBridgeObjC",
             dependencies: ["WebKitRuntimeObjC", .product(name: "ABIBridge", package: "ABIBridge")],
+            // Only the Objective-C++ implementation imports this header. ExtractAPI reads target headers as Objective-C.
+            exclude: ["WebInspectorNativeABI.h"],
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("Foundation"),

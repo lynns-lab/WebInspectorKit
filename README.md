@@ -162,7 +162,7 @@ read contracts.
 
 ## Documentation
 
-The DocC workflow publishes [package documentation](https://lynnswap.github.io/WebInspectorKit/documentation/)
+The DocC workflow publishes [package documentation](https://lynns-lab.github.io/WebInspectorKit/documentation/)
 to GitHub Pages.
 
 | Document | Purpose |
