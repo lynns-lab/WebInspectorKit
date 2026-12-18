@@ -28,7 +28,9 @@ concurrency:
 jobs:
   prepare:
     name: Check release inputs
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Require main and a full target SHA

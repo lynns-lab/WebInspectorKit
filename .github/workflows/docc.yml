@@ -18,15 +18,20 @@ jobs:
   build:
     name: Generate DocC
     if: github.ref == 'refs/heads/main'
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 60
     env:
       XCODE_MAJOR: '27'
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: Resolve latest stable Xcode
+        if: runner.environment == 'github-hosted'
         run: ruby .github/scripts/resolve-xcode.rb
 
       - name: Show Xcode environment
@@ -56,7 +61,7 @@ jobs:
 
       - name: Archive Pages artifact
         run: |
-          tar \
+          COPYFILE_DISABLE=1 tar \
             -C .build/docs \
             -cf "$RUNNER_TEMP/artifact.tar" \
             --exclude=.git \
@@ -74,7 +79,9 @@ jobs:
   deploy:
     name: Deploy GitHub Pages
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-latest' }}
     permissions:
       contents: read
       pages: write
