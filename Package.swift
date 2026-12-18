@@ -45,7 +45,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/lynnswap/ObservationBridge.git",
-            exact: "0.17.0"
+            .upToNextMinor(from: "0.17.1")
         ),
         .package(
             url: "https://github.com/lynnswap/ScrollableTabBar.git",
@@ -57,7 +57,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/lynnswap/SyntaxEditorUI.git",
-            exact: "0.20.0"
+            exact: "0.20.1"
         ),
         .package(
             url: "https://github.com/lynnswap/ABIBridge.git",
