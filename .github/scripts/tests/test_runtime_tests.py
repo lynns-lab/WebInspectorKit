@@ -178,6 +178,25 @@ class RuntimeExecutionTests(unittest.TestCase):
         self.assertNotIn("-only-testing:WebInspectorNativeBridgeTests", commands[1])
         self.assertNotIn("18.6", self.summary.read_text())
 
+    def test_combined_build_runs_native_on_older_ios_and_both_suites_on_latest_ios_and_macos(self):
+        self.runtimes.extend([runtime("26.5"), runtime("18.4")])
+        with patch.object(runner, "simctl", side_effect=["oldest", "middle", "latest"]):
+            self.assertEqual(self.execute("all"), 0)
+        tests = [command for command, _ in self.commands if "xcodebuild" in command]
+        self.assertEqual(len(tests), 4)
+        selections = [[arg for arg in command if arg.startswith(("-only-testing:", "-skip-testing:"))]
+                      for command in tests]
+        native = "-only-testing:WebInspectorNativeBridgeTests"
+        self.assertEqual(selections[:3], [[native], [native], []])
+        self.assertCountEqual(selections[3], [
+            native, "-only-testing:WebInspectorDataKitImportOnlyContractTests",
+            "-only-testing:WebInspectorConsumerContractTests",
+        ])
+        self.assertEqual(len({command[command.index("-xctestrun") + 1] for command in tests}), 2)
+        self.assertIn("| iOS 18.6 / native | Passed |", self.summary.read_text())
+        self.assertIn("| iOS 26.5 / native | Passed |", self.summary.read_text())
+        self.assertIn("| iOS 27.0 / all | Passed |", self.summary.read_text())
+
     def test_native_skips_older_minors_and_cleans_each_selected_device(self):
         self.runtimes.insert(0, runtime("18.4"))
         self.assertEqual(self.execute("native"), 0)

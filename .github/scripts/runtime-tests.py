@@ -56,7 +56,7 @@ def test_cases(runtimes, macos_version, suite, *, platform=None):
         runtimes = native_test_runtimes(runtimes)
     cases = [
         {"runtime": runtime["identifier"], "version": runtime["version"], "platform": "iOS",
-         "suite": suite}
+         "suite": "native" if suite == "all" and runtime != runtimes[-1] else suite}
         for runtime in runtimes
     ]
     if platform != "iOS":
@@ -123,10 +123,13 @@ def test_selection(case):
     if case["suite"] == "native":
         return ["-only-testing:WebInspectorNativeBridgeTests"]
     if case["platform"] == "macOS":
-        return [f"-only-testing:{target}" for target in (
-            "WebInspectorDataKitImportOnlyContractTests", "WebInspectorConsumerContractTests",
-        )]
-    return ["-skip-testing:WebInspectorNativeBridgeTests"]
+        targets = ["WebInspectorDataKitImportOnlyContractTests", "WebInspectorConsumerContractTests"]
+        if case["suite"] == "all":
+            targets.append("WebInspectorNativeBridgeTests")
+        return [f"-only-testing:{target}" for target in targets]
+    if case["suite"] == "workspace":
+        return ["-skip-testing:WebInspectorNativeBridgeTests"]
+    return []
 
 
 def run_logged(command, path, **options):
@@ -141,7 +144,7 @@ def run_logged(command, path, **options):
 def run_tests(runtimes, macos_version, build_root, suite, *, platform=None, reuse_simulators=False):
     results = []
     for case in test_cases(runtimes, macos_version, suite, platform=platform):
-        label = f"{case['platform']} {case['version']} / {suite}"
+        label = f"{case['platform']} {case['version']} / {case['suite']}"
         print(f"::group::{label}", flush=True)
         diagnostics = build_root / "runtime-tests" / f"{case['platform']}-{case['version']}"
         diagnostics.mkdir(parents=True, exist_ok=True)
@@ -201,7 +204,7 @@ def run_tests(runtimes, macos_version, build_root, suite, *, platform=None, reus
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_root", type=Path)
-    parser.add_argument("--suite", choices=("native", "workspace"), required=True)
+    parser.add_argument("--suite", choices=("native", "workspace", "all"), required=True)
     parser.add_argument("--platform", choices=("iOS", "macOS"),
                         help="Test only this platform's build products")
     parser.add_argument("--reuse-simulators", action="store_true",

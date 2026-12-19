@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       suite:
-        description: Native tests the latest runtime per iOS major. Workspace tests only the latest OS.
+        description: Run native, workspace, or all tests using the workspace build.
         required: true
         type: string
 
@@ -46,6 +46,12 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: .ci/automation
           persist-credentials: false
+      - name: CI script tests
+        id: scripts
+        if: inputs.suite == 'all'
+        continue-on-error: true
+        working-directory: .ci/automation
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
       - name: Resolve Xcode
         id: toolchain
         env:
@@ -53,14 +59,17 @@ jobs:
         run: |
           if [[ "$EXECUTION_ENVIRONMENT" == self-hosted ]]; then
             xcodebuild -version | grep -Fx 'Xcode 27.3'
-            echo "cache-id=$(xcodebuild -version | tr ' \n' '-')" >> "$GITHUB_OUTPUT"
+            # The public VM has a writable copy of the toolchain cache for this job.
+            echo "COMPILATION_CACHE_DIR=${XCODE_RUNNER_PUBLIC_CACHE:-$COMPILATION_CACHE_DIR}" >> "$GITHUB_ENV"
           else
             ruby .ci/automation/.github/scripts/resolve-xcode.rb
           fi
       - name: Resolve package cache key
+        if: runner.environment == 'github-hosted'
         id: package-cache-key
         run: python3 .ci/automation/.github/scripts/package-cache-key.py
       - name: Restore Swift package cache
+        if: runner.environment == 'github-hosted'
         id: spm-cache
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -70,6 +79,7 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: spm-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ inputs.suite }}-${{ steps.package-cache-key.outputs.lockfiles }}
       - name: Restore compiler cache
+        if: runner.environment == 'github-hosted'
         id: compiler-cache
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -124,7 +134,10 @@ jobs:
           python3 .ci/automation/.github/scripts/prepare-xctestrun.py "$derived_data/Build/Products" \
             | tee "$RUNNER_TEMP/prepare-macOS.log"
       - name: Save Swift package cache
-        if: ${{ !cancelled() && steps.spm-cache.outputs.cache-hit != 'true' && (steps.build-ios.outcome == 'success' || steps.build-macos.outcome == 'success') }}
+        if: >-
+          ${{ !cancelled() && runner.environment == 'github-hosted' &&
+          steps.spm-cache.outputs.cache-hit != 'true' &&
+          (steps.build-ios.outcome == 'success' || steps.build-macos.outcome == 'success') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -133,7 +146,10 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: ${{ steps.spm-cache.outputs.cache-primary-key }}
       - name: Save compiler cache
-        if: ${{ !cancelled() && steps.compiler-cache.outputs.cache-hit != 'true' && (steps.build-ios.outcome == 'success' || steps.build-macos.outcome == 'success') }}
+        if: >-
+          ${{ !cancelled() && runner.environment == 'github-hosted' &&
+          steps.compiler-cache.outputs.cache-hit != 'true' &&
+          (steps.build-ios.outcome == 'success' || steps.build-macos.outcome == 'success') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -164,11 +180,15 @@ jobs:
       - name: Check build and test results
         if: ${{ !cancelled() }}
         env:
+          SCRIPT_TESTS: ${{ steps.scripts.outcome }}
           IOS_BUILD: ${{ steps.build-ios.outcome }}
           MACOS_BUILD: ${{ steps.build-macos.outcome }}
           IOS_TEST: ${{ steps.test-ios.outcome }}
           MACOS_TEST: ${{ steps.test-macos.outcome }}
         run: |
+          if [[ "$TEST_SUITE" == all ]]; then
+            test "$SCRIPT_TESTS" = success
+          fi
           test "$IOS_BUILD" = success && test "$MACOS_BUILD" = success \
             && test "$IOS_TEST" = success && test "$MACOS_TEST" = success
       - name: Upload diagnostics
