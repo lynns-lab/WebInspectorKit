@@ -97,35 +97,27 @@ class RuntimeSelectionTests(unittest.TestCase):
         self.assertEqual(jobs[0], {"runtime": installed[0]["identifier"], "version": "26.4.1",
                                    "platform": "iOS", "suite": "native"})
 
-    def test_native_selects_the_latest_available_runtime_per_major(self):
+    def test_each_suite_selects_the_latest_available_runtime_per_major(self):
         installed = [runtime(version) for version in (
             "27.2", "18.4", "26.9", "27.0", "18.6", "26.10.1", "26.10.2", "27.10",
         )]
-        jobs = runner.test_cases(installed, "26.6.2", "native")
-        self.assertEqual([job["version"] for job in jobs if job["platform"] == "iOS"],
-                         ["18.6", "26.10.2", "27.10"])
-        self.assertEqual(jobs[-1], {"runtime": "", "version": "26.6.2", "platform": "macOS", "suite": "native"})
-        self.assertTrue(all(job["suite"] == "native" for job in jobs))
-        reversed_jobs = runner.test_cases(list(reversed(installed)), "26.6.2", "native")
-        self.assertEqual(jobs, reversed_jobs)
+        for suite in ("native", "workspace", "all"):
+            with self.subTest(suite=suite):
+                jobs = runner.test_cases(installed, "26.6.2", suite)
+                self.assertEqual([(job["platform"], job["version"], job["suite"]) for job in jobs], [
+                    ("iOS", "18.6", suite), ("iOS", "26.10.2", suite), ("iOS", "27.10", suite),
+                    ("macOS", "26.6.2", suite),
+                ])
+                self.assertEqual(jobs, runner.test_cases(list(reversed(installed)), "26.6.2", suite))
 
-    def test_native_does_not_depend_on_a_specific_current_major(self):
+    def test_selection_does_not_depend_on_a_specific_current_major(self):
         installed = [runtime(version) for version in ("27.0", "27.2", "28.0", "28.1")]
-        jobs = runner.test_cases(installed, "27.1", "native", platform="iOS")
+        jobs = runner.test_cases(installed, "27.1", "all", platform="iOS")
         self.assertEqual([job["version"] for job in jobs], ["27.2", "28.1"])
-
-    def test_workspace_suites_run_only_on_the_latest_ios_and_host_macos(self):
-        for versions, latest in ((("27.2", "18.6", "27.10", "27.9", "26.5"), "27.10"),
-                                 (("27.0",), "27.0")):
-            installed = [runtime(version) for version in versions]
-            with self.subTest(installed=versions):
-                jobs = runner.test_cases(installed, "27.1", "workspace")
-                self.assertEqual([(job["platform"], job["version"], job["suite"]) for job in jobs],
-                                 [("iOS", latest, "workspace"), ("macOS", "27.1", "workspace")])
 
     def test_platform_filter_preserves_every_selected_ios_runtime(self):
         installed = [runtime(version) for version in ("18.4", "18.6", "27.0", "27.1")]
-        for suite in ("native", "workspace"):
+        for suite in ("native", "workspace", "all"):
             with self.subTest(suite=suite):
                 cases = runner.test_cases(installed, "27.1", suite)
                 ios = runner.test_cases(installed, "27.1", suite, platform="iOS")
@@ -153,6 +145,10 @@ class RuntimeExecutionTests(unittest.TestCase):
         stack.enter_context(patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary)))
         stack.enter_context(patch.object(runner, "simctl", side_effect=["first-device", "second-device"]))
 
+    def use_single_runtime(self):
+        self.runtimes = [runtime("27.0")]
+        return self.runtimes[0]
+
     def execute(self, suite, fail=None, *, platform=None,
                 reuse_simulators=False):
         def run(command, **options):
@@ -165,20 +161,20 @@ class RuntimeExecutionTests(unittest.TestCase):
                                     platform=platform,
                                     reuse_simulators=reuse_simulators)
 
-    def test_workspace_runs_latest_only_and_excludes_low_level_suite(self):
+    def test_workspace_excludes_low_level_suite_on_each_runtime(self):
         def require_existing_result_stream(command, **options):
             if "xcodebuild" in command:
                 self.assertIn("-verbose", command)
                 self.assertTrue(Path(command[command.index("-resultStreamPath") + 1]).is_file())
         self.assertEqual(self.execute("workspace", require_existing_result_stream), 0)
         commands = [command for command, _ in self.commands if "xcodebuild" in command]
-        self.assertEqual(len(commands), 2)
-        self.assertIn("-skip-testing:WebInspectorNativeBridgeTests", commands[0])
-        self.assertIn("-only-testing:WebInspectorConsumerContractTests", commands[1])
-        self.assertNotIn("-only-testing:WebInspectorNativeBridgeTests", commands[1])
-        self.assertNotIn("18.6", self.summary.read_text())
+        self.assertEqual(len(commands), 3)
+        for command in commands[:2]:
+            self.assertIn("-skip-testing:WebInspectorNativeBridgeTests", command)
+        self.assertIn("-only-testing:WebInspectorConsumerContractTests", commands[2])
+        self.assertNotIn("-only-testing:WebInspectorNativeBridgeTests", commands[2])
 
-    def test_combined_build_runs_native_on_older_ios_and_both_suites_on_latest_ios_and_macos(self):
+    def test_combined_build_runs_both_suites_on_each_ios_major_and_macos(self):
         self.runtimes.extend([runtime("26.5"), runtime("18.4")])
         with patch.object(runner, "simctl", side_effect=["oldest", "middle", "latest"]):
             self.assertEqual(self.execute("all"), 0)
@@ -187,14 +183,14 @@ class RuntimeExecutionTests(unittest.TestCase):
         selections = [[arg for arg in command if arg.startswith(("-only-testing:", "-skip-testing:"))]
                       for command in tests]
         native = "-only-testing:WebInspectorNativeBridgeTests"
-        self.assertEqual(selections[:3], [[native], [native], []])
+        self.assertEqual(selections[:3], [[], [], []])
         self.assertCountEqual(selections[3], [
             native, "-only-testing:WebInspectorDataKitImportOnlyContractTests",
             "-only-testing:WebInspectorConsumerContractTests",
         ])
         self.assertEqual(len({command[command.index("-xctestrun") + 1] for command in tests}), 2)
-        self.assertIn("| iOS 18.6 / native | Passed |", self.summary.read_text())
-        self.assertIn("| iOS 26.5 / native | Passed |", self.summary.read_text())
+        self.assertIn("| iOS 18.6 / all | Passed |", self.summary.read_text())
+        self.assertIn("| iOS 26.5 / all | Passed |", self.summary.read_text())
         self.assertIn("| iOS 27.0 / all | Passed |", self.summary.read_text())
 
     def test_native_skips_older_minors_and_cleans_each_selected_device(self):
@@ -235,7 +231,7 @@ class RuntimeExecutionTests(unittest.TestCase):
     def test_reused_device_is_shut_down_without_being_deleted(self):
         device = {"udid": "borrowed", "state": "Shutdown", "isAvailable": True,
                   "deviceTypeIdentifier": "phone"}
-        installed = self.runtimes[-1]
+        installed = self.use_single_runtime()
         before = json.dumps({"devices": {installed["identifier"]: [device]}})
         after = json.dumps({"devices": {installed["identifier"]: [dict(device, state="Booted")]}})
         with patch.object(runner, "simctl", side_effect=[before, after]) as simctl:
@@ -250,7 +246,7 @@ class RuntimeExecutionTests(unittest.TestCase):
                             for call in simctl.call_args_list))
 
     def test_reuse_falls_back_to_creation_without_touching_a_running_device_or_iphone_duo(self):
-        installed = self.runtimes[-1]
+        installed = self.use_single_runtime()
         installed["supportedDeviceTypes"] = [{"identifier": IPHONE_DUO, "productFamily": "iPhone"},
                                              {"identifier": "phone", "productFamily": "iPhone"}]
         devices = json.dumps({"devices": {installed["identifier"]: [
@@ -268,7 +264,7 @@ class RuntimeExecutionTests(unittest.TestCase):
         self.assertFalse(any("shutdown" in command for command in commands))
 
     def test_borrowed_boot_failure_still_cleans_up_and_runs_remaining_platform(self):
-        installed = self.runtimes[-1]
+        installed = self.use_single_runtime()
         device = {"udid": "borrowed", "state": "Shutdown", "isAvailable": True,
                   "deviceTypeIdentifier": "phone"}
         before = json.dumps({"devices": {installed["identifier"]: [device]}})
@@ -300,7 +296,7 @@ class RuntimeExecutionTests(unittest.TestCase):
                         runner.cleanup_device("borrowed", "runtime", False, self.root / "cleanup.log")
 
     def test_watchdog_shutdown_does_not_cause_a_second_cleanup_failure(self):
-        installed = self.runtimes[-1]
+        installed = self.use_single_runtime()
         devices = json.dumps({"devices": {installed["identifier"]: [
             {"udid": "borrowed", "state": "Shutdown", "isAvailable": True,
              "deviceTypeIdentifier": "phone"},
