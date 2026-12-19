@@ -61,7 +61,7 @@ final class ConsoleOutputView: UIScrollView {
     private var updatedLines = IndexSet()
     // One end offset per message. Filtered messages occupy an empty range.
     private var ends: [Int] = []
-    private var lastSize = CGSize.zero
+    private var lastVisibleBounds = CGRect.zero
     private var revealTailOnLayout = true
     var filter = "" {
         didSet {
@@ -72,7 +72,7 @@ final class ConsoleOutputView: UIScrollView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentInsetAdjustmentBehavior = .never
+        contentInsetAdjustmentBehavior = .always
         // Leave room for the bar on either edge, including naturally right-aligned paragraphs.
         textLayout.textContainer.lineFragmentPadding = 10
         alwaysBounceVertical = true
@@ -208,6 +208,7 @@ final class ConsoleOutputView: UIScrollView {
         let metrics = UIFontMetrics(forTextStyle: .body)
         let font = metrics.scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular), compatibleWith: traitCollection)
         let labelFont = metrics.scaledFont(for: .monospacedSystemFont(ofSize: 11, weight: .semibold), compatibleWith: traitCollection)
+        let markerFont = metrics.scaledFont(for: .systemFont(ofSize: 20, weight: .heavy), compatibleWith: traitCollection)
         let paragraph = NSMutableParagraphStyle()
         paragraph.paragraphSpacing = 6
         let showLevel = showsLevelNames
@@ -223,7 +224,7 @@ final class ConsoleOutputView: UIScrollView {
                 if !line.objects.isEmpty {
                     replacement.append(NSAttributedString(
                         string: "▸ ",
-                        attributes: [.font: labelFont, .foregroundColor: UIColor.link]
+                        attributes: [.font: markerFont, .foregroundColor: UIColor.link]
                     ))
                 }
                 let repeats = line.message?.repeatCount ?? 1
@@ -235,7 +236,7 @@ final class ConsoleOutputView: UIScrollView {
                 if !prefix.isEmpty {
                     replacement.append(NSAttributedString(
                         string: prefix + "  ",
-                        attributes: [.font: labelFont, .foregroundColor: line.color]
+                        attributes: [.font: line.showsSeverity ? labelFont : markerFont, .foregroundColor: line.color]
                     ))
                 }
                 replacement.append(NSAttributedString(
@@ -285,11 +286,12 @@ final class ConsoleOutputView: UIScrollView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        let visible = bounds.inset(by: adjustedContentInset)
+        guard visible.size.width > 0, visible.size.height > 0 else { return }
         let needsEdit = !updatedLines.isEmpty || ends.count != lines.count || (ends.last ?? 0) != textLayout.textStorage.length
-        let resized = lastSize != bounds.size
-        let followsTail = contentOffset.y + lastSize.height >= contentSize.height - 1
-        lastSize = bounds.size
+        // UIKit can adjust the offset while the keyboard and sheet resize in separate layout passes.
+        let resized = lastVisibleBounds.size != visible.size
+        let followsTail = (resized ? lastVisibleBounds : visible).maxY >= contentSize.height - 1
         if needsEdit {
             renderPendingMessages()
         }
@@ -306,26 +308,36 @@ final class ConsoleOutputView: UIScrollView {
             emptyLabel.text = filter.isEmpty
                 ? String(localized: "console.empty", table: "Console", bundle: WebInspectorUILocalization.bundle)
                 : String(localized: "console.empty.filter", table: "Console", bundle: WebInspectorUILocalization.bundle)
-            emptyLabel.frame = bounds.insetBy(dx: Self.padding.left, dy: 0)
+            emptyLabel.frame = visible.insetBy(dx: Self.padding.left, dy: 0)
         }
         let pin = revealTailOnLayout || (!viewport.hasSelection && followsTail && (needsEdit || resized))
         revealTailOnLayout = false
-        if pin && !empty, let tail = textLayout.textRange(for: NSRange(location: textLayout.textStorage.length - 1, length: 1)) {
+        let tail = empty ? nil : textLayout.textRange(for: NSRange(location: textLayout.textStorage.length - 1, length: 1))
+        if needsEdit || resized, let tail {
             manager.ensureLayout(for: tail)
         }
         func updateSize() {
-            let height = max(bounds.height, ceil(manager.usageBoundsForTextContainer.maxY) + Self.padding.top + Self.padding.bottom)
+            // Laying out earlier paragraphs can move the last line past TextKit's estimated usage bounds.
+            let lastFragment = tail.flatMap { manager.textLayoutFragment(for: $0.location) }
+            let textBottom: CGFloat
+            if let lastFragment, let line = lastFragment.textLineFragments.last(where: { $0.characterRange.length > 0 }) {
+                textBottom = lastFragment.layoutFragmentFrame.minY + line.typographicBounds.maxY
+            } else {
+                textBottom = manager.usageBoundsForTextContainer.maxY
+            }
+            let height = max(visible.height, ceil(textBottom) + Self.padding.top + Self.padding.bottom)
             let size = CGSize(width: bounds.width, height: height)
             if contentSize != size { contentSize = size }
             viewport.frame = CGRect(origin: .zero, size: size).inset(by: Self.padding)
             if pin {
-                let offset = max(0, height - bounds.height)
+                let offset = height - visible.height - adjustedContentInset.top
                 if contentOffset.y != offset { contentOffset.y = offset }
             }
         }
         updateSize()
         manager.textViewportLayoutController.layoutViewport()
         updateSize()
+        lastVisibleBounds = bounds.inset(by: adjustedContentInset)
     }
 
     @objc private func inspectLine(_ recognizer: UITapGestureRecognizer) {

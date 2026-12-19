@@ -163,7 +163,9 @@ final class ConsolePrompt: UIView, UITextViewDelegate {
     }
 
     @objc func runCommand() {
-        guard !evaluating, editor.markedTextRange == nil, let command = editor.text,
+        guard !evaluating else { return }
+        editor.unmarkText()
+        guard let command = editor.text,
               !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if commands.last?.utf8.elementsEqual(command.utf8) != true { commands.append(command) }
         editor.text = ""

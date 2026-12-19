@@ -1304,10 +1304,17 @@ struct ParentContainerTests {
         let window = showInWindow(navigation)
         defer { window.isHidden = true }
         if #available(iOS 26.0, *) {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                navigation.overrideUserInterfaceStyle = style
+                navigation.view.layoutIfNeeded()
+                let expected = UIColor.systemBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+                #expect(controller.output.backgroundColor == expected)
+            }
             navigation.webInspectorSetDrawsBackgroundTraitOverride(false)
             navigation.view.layoutIfNeeded()
             #expect(navigation.view.backgroundColor == .clear)
             #expect(controller.view.backgroundColor == .clear)
+            #expect(controller.output.backgroundColor == .clear)
         }
         let output = controller.output
         try #require(output.bounds.height > 0)
@@ -1351,6 +1358,63 @@ struct ParentContainerTests {
     }
 
     #endif
+
+    @Test
+    func consoleSubmitsMarkedText() throws {
+        let prompt = ConsolePrompt()
+        var submitted: [String] = []
+        prompt.onSubmit = { submitted.append($0) }
+        prompt.editor.setMarkedText("console", selectedRange: NSRange(location: 7, length: 0))
+        try #require(prompt.editor.markedTextRange != nil)
+        prompt.runCommand()
+        #expect(submitted == ["console"])
+        #expect(prompt.editor.markedTextRange == nil)
+        #expect(prompt.editor.text.isEmpty)
+    }
+
+    @Test
+    func consoleScrollsBehindBarsAndKeepsTheLastLineAboveThePrompt() throws {
+        let controller = ConsoleViewController(context: makeContext())
+        controller.additionalSafeAreaInsets.bottom = 24
+        let window = showInWindow(UINavigationController(rootViewController: controller))
+        defer { window.isHidden = true }
+        let output = controller.output
+        let prompt = controller.prompt
+        for index in 0..<80 {
+            output.append(.init(text: "Line \(index)", level: "‹"))
+        }
+        output.layoutIfNeeded()
+        #expect(output.frame.minY == controller.view.bounds.minY)
+        #expect(output.frame.maxY == controller.view.bounds.maxY)
+        let promptBottom = prompt.frame.maxY
+        #expect(promptBottom <= controller.view.safeAreaLayoutGuide.layoutFrame.maxY)
+        try #require(output.contentOffset.y > 0)
+        output.contentOffset.y = -output.adjustedContentInset.top
+        output.layoutIfNeeded()
+        #expect(prompt.frame.maxY == promptBottom)
+        for index in 80..<280 {
+            output.append(.init(text: "Line \(index)", level: "‹"))
+        }
+        output.layoutIfNeeded()
+        let estimatedEnd = output.contentSize.height + output.adjustedContentInset.bottom - output.bounds.height
+        output.contentOffset.y = estimatedEnd
+        output.layoutIfNeeded()
+        // UIKit can clamp the offset if layout shrinks the estimate, but must not skip ahead.
+        #expect(output.contentOffset.y <= estimatedEnd)
+        output.contentOffset.y = output.contentSize.height + output.adjustedContentInset.bottom - output.bounds.height
+        output.layoutIfNeeded()
+        for text in ["first\nsecond\nthird", "first"] {
+            prompt.editor.text = text
+            prompt.textViewDidChange(prompt.editor)
+            window.layoutIfNeeded()
+            let last = try #require(output.accessibilityElements?.last as? WebInspectorTextFragmentView)
+            #expect(last.accessibilityLabel?.contains("Line 279") == true)
+            let line = try #require(last.fragment.textLineFragments.first)
+            let bottom = last.fragment.layoutFragmentFrame.minY + line.typographicBounds.maxY
+            let viewport = try #require(last.superview)
+            #expect(viewport.convert(CGPoint(x: 0, y: bottom), to: controller.view).y <= prompt.frame.minY)
+        }
+    }
 
     @Test
     func consoleRunsCommandsAndPreservesTheNextDraft() async throws {
@@ -1789,6 +1853,12 @@ struct ParentContainerTests {
         output.apply(.inserted(messages))
         output.layoutIfNeeded()
         #expect(output.bounds.maxY == output.contentSize.height)
+
+        output.contentInset.bottom = 210
+        output.layoutIfNeeded()
+        output.frame.size.height = 460
+        output.layoutIfNeeded()
+        #expect(output.bounds.maxY - output.adjustedContentInset.bottom == output.contentSize.height)
     }
 
     @Test
