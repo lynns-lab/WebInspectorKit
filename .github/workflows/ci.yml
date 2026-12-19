@@ -40,7 +40,7 @@ jobs:
       - run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
 
   tests:
-    name: Xcode 27
+    name: ${{ matrix.ios_major && format('iOS {0}', matrix.ios_major) || matrix.platform }}
     if: github.repository_id == '1100262253' && github.repository_owner_id == '350999201'
     strategy:
       fail-fast: false
@@ -62,7 +62,7 @@ jobs:
       ios_major: ${{ matrix.ios_major }}
 
   fork-tests:
-    name: Xcode 27
+    name: Hosted Xcode 27
     # Hosted images can have different runtime inventories and a newer
     # prerelease for the native compatibility tests.
     if: github.repository_id != '1100262253' || github.repository_owner_id != '350999201'

@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   test:
-    name: Build and test ${{ inputs.suite }} suites
+    name: Build and test
     runs-on: >-
       ${{ github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'xcode-27' }}
@@ -39,174 +39,85 @@ jobs:
       XCODE_ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
       TEST_SUITE: ${{ inputs.suite }}
       TEST_PLATFORM: ${{ inputs.platform }}
-      SPM_CACHE_DIR: ${{ github.workspace }}/.ci/spm-cache
-      COMPILATION_CACHE_DIR: ${{ github.workspace }}/.ci/compilation-cache
+      AUTOMATION: ${{ inputs.revision == github.workflow_sha && '.' || '.ci/automation' }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Check out source
+        id: source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ inputs.revision }}
           persist-credentials: false
       - name: Check out CI automation
+        id: automation
+        if: inputs.revision != github.workflow_sha
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           # Release targets can predate the automation used by this workflow.
           ref: ${{ github.workflow_sha }}
           path: .ci/automation
           persist-credentials: false
-      - name: CI script tests
-        id: scripts
-        if: inputs.suite == 'all' && inputs.platform != 'iOS'
-        continue-on-error: true
-        working-directory: .ci/automation
-        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
       - name: Resolve Xcode
-        id: toolchain
-        env:
-          EXECUTION_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          if [[ "$EXECUTION_ENVIRONMENT" == self-hosted ]]; then
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
             xcodebuild -version | grep -Fx 'Xcode 27.3'
-            # The public VM has a writable copy of the toolchain cache for this job.
-            echo "COMPILATION_CACHE_DIR=${XCODE_RUNNER_PUBLIC_CACHE:-$COMPILATION_CACHE_DIR}" >> "$GITHUB_ENV"
           else
-            ruby .ci/automation/.github/scripts/resolve-xcode.rb
+            ruby "$AUTOMATION/.github/scripts/resolve-xcode.rb"
           fi
-      - name: Resolve package cache key
-        if: runner.environment == 'github-hosted'
-        id: package-cache-key
-        run: python3 .ci/automation/.github/scripts/package-cache-key.py
-      - name: Restore Swift package cache
-        if: runner.environment == 'github-hosted'
-        id: spm-cache
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ env.SPM_CACHE_DIR }}
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ inputs.suite }}-${{ steps.package-cache-key.outputs.lockfiles }}
-      - name: Restore compiler cache
-        if: runner.environment == 'github-hosted'
-        id: compiler-cache
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.COMPILATION_CACHE_DIR }}
-          key: compile-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ inputs.suite }}-${{ inputs.revision }}
-          restore-keys: |
-            compile-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ inputs.suite }}-
-      - name: Build iOS test products
-        id: build-ios
-        if: inputs.platform != 'macOS'
-        continue-on-error: true
+
+      - name: Build ${{ inputs.platform || 'iOS and macOS' }} test products
+        id: build
+        shell: bash
         run: |
-          set -e -o pipefail
-          scheme=WebInspectorKitTests
-          if [[ "$TEST_SUITE" == native ]]; then
-            scheme=WebInspectorNativeBridgeTests
+          platforms=("$TEST_PLATFORM")
+          if [[ -z "$TEST_PLATFORM" ]]; then
+            platforms=(iOS macOS)
           fi
-          derived_data="$RUNNER_TEMP/build-iOS"
-          xcodebuild build-for-testing \
-            -workspace WebInspectorKit.xcworkspace -scheme "$scheme" \
-            -destination 'generic/platform=iOS Simulator' \
-            -clonedSourcePackagesDirPath "$SPM_CACHE_DIR" \
-            -disableAutomaticPackageResolution \
-            -derivedDataPath "$derived_data" \
-            -enableCodeCoverage NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_CAS_PATH="$COMPILATION_CACHE_DIR" \
-            | tee "$RUNNER_TEMP/build-iOS.log"
-          python3 .ci/automation/.github/scripts/prepare-xctestrun.py "$derived_data/Build/Products" \
-            | tee "$RUNNER_TEMP/prepare-iOS.log"
-      - name: Build macOS test products
-        id: build-macos
-        if: ${{ !cancelled() && inputs.platform != 'iOS' }}
-        continue-on-error: true
-        run: |
-          set -e -o pipefail
-          scheme=WebInspectorKit
-          if [[ "$TEST_SUITE" == native ]]; then
-            scheme=WebInspectorNativeBridgeTests
-          fi
-          derived_data="$RUNNER_TEMP/build-macOS"
-          xcodebuild build-for-testing \
-            -workspace WebInspectorKit.xcworkspace -scheme "$scheme" \
-            -destination 'platform=macOS,arch=arm64' \
-            -clonedSourcePackagesDirPath "$SPM_CACHE_DIR" \
-            -disableAutomaticPackageResolution \
-            -derivedDataPath "$derived_data" \
-            -enableCodeCoverage NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_CAS_PATH="$COMPILATION_CACHE_DIR" \
-            | tee "$RUNNER_TEMP/build-macOS.log"
-          python3 .ci/automation/.github/scripts/prepare-xctestrun.py "$derived_data/Build/Products" \
-            | tee "$RUNNER_TEMP/prepare-macOS.log"
-      - name: Save Swift package cache
+          result=0
+          for platform in "${platforms[@]}"; do
+            if bash "$AUTOMATION/.github/scripts/build-tests.sh" "$platform"; then
+              echo "$platform=true" >> "$GITHUB_OUTPUT"
+            else
+              result=1
+            fi
+          done
+          exit "$result"
+
+      - name: Test ${{ inputs.platform || 'iOS and macOS' }}
         if: >-
-          ${{ !cancelled() && runner.environment == 'github-hosted' &&
-          steps.spm-cache.outputs.cache-hit != 'true' &&
-          (steps.build-ios.outcome == 'success' || steps.build-macos.outcome == 'success') }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ env.SPM_CACHE_DIR }}
-            ~/Library/Caches/org.swift.swiftpm
-          key: ${{ steps.spm-cache.outputs.cache-primary-key }}
-      - name: Save compiler cache
-        if: >-
-          ${{ !cancelled() && runner.environment == 'github-hosted' &&
-          steps.compiler-cache.outputs.cache-hit != 'true' &&
-          (steps.build-ios.outcome == 'success' || steps.build-macos.outcome == 'success') }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.COMPILATION_CACHE_DIR }}
-          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-      - name: Test macOS
-        id: test-macos
-        if: ${{ !cancelled() && steps.build-macos.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          python3 .ci/automation/.github/scripts/runtime-tests.py "$RUNNER_TEMP" \
-            --suite "$TEST_SUITE" \
-            --platform macOS
-      - name: Test iOS runtimes
-        id: test-ios
+          ${{ !cancelled() && (steps.build.outputs.iOS == 'true' || steps.build.outputs.macOS == 'true') }}
+        # Leave time for cleanup and diagnostics if a single test destination stalls.
+        # Hosted forks can run multiple iOS runtimes and macOS in this step.
+        timeout-minutes: ${{ inputs.platform && 15 || 60 }}
         env:
           IOS_MAJOR: ${{ inputs.ios_major }}
-        if: ${{ !cancelled() && steps.build-ios.outcome == 'success' }}
-        continue-on-error: true
+          IOS_BUILT: ${{ steps.build.outputs.iOS }}
+          MACOS_BUILT: ${{ steps.build.outputs.macOS }}
         run: |
-          python3 .ci/automation/.github/scripts/runtime-tests.py "$RUNNER_TEMP" \
-            --suite "$TEST_SUITE" \
-            --platform iOS --reuse-simulators --ios-major "$IOS_MAJOR"
+          result=0
+          if [[ "$MACOS_BUILT" == true ]]; then
+            python3 "$AUTOMATION/.github/scripts/runtime-tests.py" "$RUNNER_TEMP" \
+              --suite "$TEST_SUITE" --platform macOS || result=1
+          fi
+          if [[ "$IOS_BUILT" == true ]]; then
+            python3 "$AUTOMATION/.github/scripts/runtime-tests.py" "$RUNNER_TEMP" \
+              --suite "$TEST_SUITE" --platform iOS --reuse-simulators --ios-major "$IOS_MAJOR" || result=1
+          fi
+          exit "$result"
+
       - name: Clean up test simulators
-        if: ${{ always() && inputs.platform != 'macOS' && steps.toolchain.outcome == 'success' }}
+        if: ${{ always() && steps.build.outputs.iOS == 'true' }}
         run: |
-          python3 .ci/automation/.github/scripts/runtime-tests.py "$RUNNER_TEMP" \
-            --suite "$TEST_SUITE" \
-            --cleanup-simulator
-      - name: Check build and test results
-        if: ${{ !cancelled() }}
-        env:
-          SCRIPT_TESTS: ${{ steps.scripts.outcome }}
-          IOS_BUILD: ${{ steps.build-ios.outcome }}
-          MACOS_BUILD: ${{ steps.build-macos.outcome }}
-          IOS_TEST: ${{ steps.test-ios.outcome }}
-          MACOS_TEST: ${{ steps.test-macos.outcome }}
-        run: |
-          if [[ "$TEST_PLATFORM" != macOS ]]; then
-            test "$IOS_BUILD" = success
-            test "$IOS_TEST" = success
-          fi
-          if [[ "$TEST_PLATFORM" != iOS ]]; then
-            test "$MACOS_BUILD" = success
-            test "$MACOS_TEST" = success
-            if [[ "$TEST_SUITE" == all ]]; then
-              test "$SCRIPT_TESTS" = success
-            fi
-          fi
+          python3 "$AUTOMATION/.github/scripts/runtime-tests.py" "$RUNNER_TEMP" \
+            --suite "$TEST_SUITE" --cleanup-simulator
+
+      - name: CI script tests
+        if: >-
+          ${{ !cancelled() && inputs.suite == 'all' && inputs.platform != 'iOS' &&
+          (steps.automation.outcome == 'success' ||
+          (inputs.revision == github.workflow_sha && steps.source.outcome == 'success')) }}
+        working-directory: ${{ env.AUTOMATION }}
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
+
       - name: Upload diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

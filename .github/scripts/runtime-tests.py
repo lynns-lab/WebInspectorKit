@@ -131,11 +131,10 @@ def test_selection(case):
 
 def run_logged(command, path, **options):
     print("Running:", " ".join(map(str, command)), flush=True)
-    with path.open("w") as log:
-        try:
-            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True, **options)
-        finally:
-            print(path.read_text(errors="replace"), flush=True)
+    with subprocess.Popen(["tee", str(path)], stdin=subprocess.PIPE) as tee:
+        subprocess.run(command, stdout=tee.stdin, stderr=subprocess.STDOUT, check=True, **options)
+    if tee.returncode:
+        raise subprocess.CalledProcessError(tee.returncode, tee.args)
 
 
 def run_tests(runtimes, macos_version, build_root, suite, *, platform=None, reuse_simulators=False):
