@@ -131,11 +131,20 @@ def test_selection(case):
 
 def run_logged(command, path, **options):
     print("Running:", " ".join(map(str, command)), flush=True)
-    with path.open("w") as log:
+    with subprocess.Popen(["tee", str(path)], stdin=subprocess.PIPE) as tee:
         try:
-            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True, **options)
+            subprocess.run(command, stdout=tee.stdin, stderr=subprocess.STDOUT, check=True, **options)
         finally:
-            print(path.read_text(errors="replace"), flush=True)
+            # A surviving child can hold the pipe open after the command exits.
+            tee.stdin.close()
+            try:
+                log_status = tee.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                tee.kill()
+                log_status = None
+                print(f"::warning::Timed out draining {path.name} after the command exited.", flush=True)
+    if log_status:
+        raise subprocess.CalledProcessError(log_status, tee.args)
 
 
 def run_tests(runtimes, macos_version, build_root, suite, *, platform=None, reuse_simulators=False):
