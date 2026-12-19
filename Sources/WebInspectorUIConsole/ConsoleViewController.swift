@@ -68,6 +68,12 @@ package final class ConsoleViewController: UIViewController, UISearchResultsUpda
         }
 
         output.translatesAutoresizingMaskIntoConstraints = false
+        output.viewport.viewportBoundsProvider = { [weak self] in
+            guard let self else { return .zero }
+            var region = view.bounds
+            region.size.height = min(region.height, view.keyboardLayoutGuide.layoutFrame.minY + view.safeAreaInsets.bottom)
+            return output.viewport.convert(region, from: view)
+        }
         output.onInspect = { [weak self] objects in
             guard let self, let navigationController, navigationController.topViewController === self else { return }
             let detail = ConsoleObjectViewController(objects: objects, context: context)

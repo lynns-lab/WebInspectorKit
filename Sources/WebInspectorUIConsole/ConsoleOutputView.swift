@@ -7,7 +7,7 @@ import WebInspectorUIBase
 final class ConsoleOutputView: UIScrollView {
     private static let padding = UIEdgeInsets(top: 10, left: 10, bottom: 12, right: 10)
     let textLayout = WebInspectorTextLayout()
-    private lazy var viewport = WebInspectorTextViewport(textLayout: textLayout, textInsets: Self.padding)
+    private(set) lazy var viewport = WebInspectorTextViewport(textLayout: textLayout, textInsets: Self.padding)
     private let emptyLabel = UILabel()
     var onInspect: (([RuntimeObject]) -> Void)?
 
@@ -313,14 +313,15 @@ final class ConsoleOutputView: UIScrollView {
         let pin = revealTailOnLayout || (!viewport.hasSelection && followsTail && (needsEdit || resized))
         revealTailOnLayout = false
         let tail = empty ? nil : textLayout.textRange(for: NSRange(location: textLayout.textStorage.length - 1, length: 1))
-        if needsEdit || resized, let tail {
+        if pin, let tail {
             manager.ensureLayout(for: tail)
         }
         func updateSize() {
             // Laying out earlier paragraphs can move the last line past TextKit's estimated usage bounds.
             let lastFragment = tail.flatMap { manager.textLayoutFragment(for: $0.location) }
             let textBottom: CGFloat
-            if let lastFragment, let line = lastFragment.textLineFragments.last(where: { $0.characterRange.length > 0 }) {
+            if let lastFragment, lastFragment.state == .layoutAvailable,
+               let line = lastFragment.textLineFragments.last(where: { $0.characterRange.length > 0 }) {
                 textBottom = lastFragment.layoutFragmentFrame.minY + line.typographicBounds.maxY
             } else {
                 textBottom = manager.usageBoundsForTextContainer.maxY
