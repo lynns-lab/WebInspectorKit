@@ -28,9 +28,9 @@ concurrency:
 jobs:
   script-tests:
     name: CI script tests
-    runs-on: >-
-      ${{ github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
+    # The public VM runs these alongside the Xcode tests.
+    if: github.repository_id != '1100262253' || github.repository_owner_id != '350999201'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -39,20 +39,19 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
 
-  native-tests:
-    name: Low-level compatibility on Xcode 27
+  tests:
+    name: Xcode 27
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both suites use Xcode 27.3 on the public VM. Other runners can select
+        # a newer prerelease for the native compatibility tests.
+        suite: >-
+          ${{ fromJSON(github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
+              '["all"]' || '["native","workspace"]') }}
     uses: ./.github/workflows/workspace-tests.yml
     with:
       revision: ${{ inputs.revision || github.sha }}
       xcode_major: '27'
-      allow_prerelease: true
-      suite: native
-
-  workspace-tests:
-    name: Workspace tests on latest OS
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      revision: ${{ inputs.revision || github.sha }}
-      xcode_major: '27'
-      allow_prerelease: false
-      suite: workspace
+      allow_prerelease: ${{ matrix.suite == 'native' }}
+      suite: ${{ matrix.suite }}
