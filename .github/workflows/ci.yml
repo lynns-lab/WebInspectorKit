@@ -28,7 +28,7 @@ concurrency:
 jobs:
   script-tests:
     name: CI script tests
-    # The public VM runs these alongside the Xcode tests.
+    # The public VM runs these in the macOS job.
     if: github.repository_id != '1100262253' || github.repository_owner_id != '350999201'
     runs-on: ubuntu-24.04
     steps:
@@ -41,14 +41,35 @@ jobs:
 
   tests:
     name: Xcode 27
+    if: github.repository_id == '1100262253' && github.repository_owner_id == '350999201'
     strategy:
       fail-fast: false
       matrix:
-        # Both suites use Xcode 27.3 on the public VM. Other runners can select
-        # a newer prerelease for the native compatibility tests.
-        suite: >-
-          ${{ fromJSON(github.repository_id == '1100262253' && github.repository_owner_id == '350999201' &&
-              '["all"]' || '["native","workspace"]') }}
+        include:
+          - platform: iOS
+            ios_major: '27'
+          - platform: iOS
+            ios_major: '26'
+          - platform: iOS
+            ios_major: '18'
+          - platform: macOS
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      revision: ${{ inputs.revision || github.sha }}
+      xcode_major: '27'
+      suite: all
+      platform: ${{ matrix.platform }}
+      ios_major: ${{ matrix.ios_major }}
+
+  fork-tests:
+    name: Xcode 27
+    # Hosted images can have different runtime inventories and a newer
+    # prerelease for the native compatibility tests.
+    if: github.repository_id != '1100262253' || github.repository_owner_id != '350999201'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native, workspace]
     uses: ./.github/workflows/workspace-tests.yml
     with:
       revision: ${{ inputs.revision || github.sha }}

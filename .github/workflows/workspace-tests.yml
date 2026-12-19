@@ -13,6 +13,12 @@ on:
       allow_prerelease:
         default: false
         type: boolean
+      platform:
+        description: Build and test iOS or macOS. Omit to run both.
+        type: string
+      ios_major:
+        description: Select the latest supported runtime in this iOS major version.
+        type: string
       suite:
         description: Run native, workspace, or all tests using the workspace build.
         required: true
@@ -32,6 +38,7 @@ jobs:
       XCODE_MAJOR: ${{ inputs.xcode_major }}
       XCODE_ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
       TEST_SUITE: ${{ inputs.suite }}
+      TEST_PLATFORM: ${{ inputs.platform }}
       SPM_CACHE_DIR: ${{ github.workspace }}/.ci/spm-cache
       COMPILATION_CACHE_DIR: ${{ github.workspace }}/.ci/compilation-cache
     steps:
@@ -48,7 +55,7 @@ jobs:
           persist-credentials: false
       - name: CI script tests
         id: scripts
-        if: inputs.suite == 'all'
+        if: inputs.suite == 'all' && inputs.platform != 'iOS'
         continue-on-error: true
         working-directory: .ci/automation
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
@@ -90,6 +97,7 @@ jobs:
             compile-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ inputs.suite }}-
       - name: Build iOS test products
         id: build-ios
+        if: inputs.platform != 'macOS'
         continue-on-error: true
         run: |
           set -e -o pipefail
@@ -112,7 +120,7 @@ jobs:
             | tee "$RUNNER_TEMP/prepare-iOS.log"
       - name: Build macOS test products
         id: build-macos
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.platform != 'iOS' }}
         continue-on-error: true
         run: |
           set -e -o pipefail
@@ -165,14 +173,16 @@ jobs:
             --platform macOS
       - name: Test iOS runtimes
         id: test-ios
+        env:
+          IOS_MAJOR: ${{ inputs.ios_major }}
         if: ${{ !cancelled() && steps.build-ios.outcome == 'success' }}
         continue-on-error: true
         run: |
           python3 .ci/automation/.github/scripts/runtime-tests.py "$RUNNER_TEMP" \
             --suite "$TEST_SUITE" \
-            --platform iOS --reuse-simulators
+            --platform iOS --reuse-simulators --ios-major "$IOS_MAJOR"
       - name: Clean up test simulators
-        if: ${{ always() && steps.toolchain.outcome == 'success' }}
+        if: ${{ always() && inputs.platform != 'macOS' && steps.toolchain.outcome == 'success' }}
         run: |
           python3 .ci/automation/.github/scripts/runtime-tests.py "$RUNNER_TEMP" \
             --suite "$TEST_SUITE" \
@@ -186,16 +196,22 @@ jobs:
           IOS_TEST: ${{ steps.test-ios.outcome }}
           MACOS_TEST: ${{ steps.test-macos.outcome }}
         run: |
-          if [[ "$TEST_SUITE" == all ]]; then
-            test "$SCRIPT_TESTS" = success
+          if [[ "$TEST_PLATFORM" != macOS ]]; then
+            test "$IOS_BUILD" = success
+            test "$IOS_TEST" = success
           fi
-          test "$IOS_BUILD" = success && test "$MACOS_BUILD" = success \
-            && test "$IOS_TEST" = success && test "$MACOS_TEST" = success
+          if [[ "$TEST_PLATFORM" != iOS ]]; then
+            test "$MACOS_BUILD" = success
+            test "$MACOS_TEST" = success
+            if [[ "$TEST_SUITE" == all ]]; then
+              test "$SCRIPT_TESTS" = success
+            fi
+          fi
       - name: Upload diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: diagnostics-${{ inputs.suite }}-${{ runner.environment }}
+          name: diagnostics-${{ inputs.platform || inputs.suite }}${{ inputs.ios_major }}-${{ runner.environment }}
           path: |
             ${{ runner.temp }}/build-*.log
             ${{ runner.temp }}/prepare-*.log

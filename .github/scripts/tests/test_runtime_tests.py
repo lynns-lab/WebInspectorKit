@@ -216,6 +216,27 @@ class RuntimeExecutionTests(unittest.TestCase):
         execute.assert_called_once_with(self.runtimes, "27.0", self.root, "native",
                                         platform="iOS", reuse_simulators=False)
 
+    def test_ios_job_runs_only_the_latest_installed_runtime_in_its_major(self):
+        self.runtimes.extend([runtime("26.2"), runtime("26.10"), runtime("18.4")])
+        arguments = ["runtime-tests.py", str(self.root), "--suite", "all",
+                     "--platform", "iOS", "--ios-major", "26"]
+        with patch.object(sys, "argv", arguments), \
+                patch.object(runner, "simctl", side_effect=[json.dumps({"runtimes": self.runtimes}), "phone"]), \
+                patch.object(runner.subprocess, "check_output", return_value="27.0\n"), \
+                patch.object(runner.subprocess, "run") as run:
+            self.assertEqual(runner.main(), 0)
+        tests = [call.args[0] for call in run.call_args_list if "xcodebuild" in call.args[0]]
+        self.assertEqual(len(tests), 1)
+        self.assertIn("| iOS 26.10 / all | Passed |", self.summary.read_text())
+
+    def test_ios_job_fails_if_only_other_majors_are_available(self):
+        arguments = ["runtime-tests.py", str(self.root), "--suite", "all",
+                     "--platform", "iOS", "--ios-major", "26"]
+        with patch.object(sys, "argv", arguments), \
+                patch.object(runner, "simctl", return_value=json.dumps({"runtimes": self.runtimes})), \
+                self.assertRaisesRegex(ValueError, "iOS 26"):
+            runner.main()
+
     def test_macos_command_line_does_not_require_or_access_simulators(self):
         arguments = ["runtime-tests.py", str(self.root), "--suite", "native",
                      "--platform", "macOS", "--reuse-simulators"]
