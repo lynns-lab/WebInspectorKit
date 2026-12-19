@@ -37,7 +37,7 @@ def supported_runtimes(runtimes):
     return sorted(selected.values(), key=lambda runtime: version_components(runtime["version"]))
 
 
-def native_test_runtimes(runtimes):
+def latest_runtimes_per_major(runtimes):
     latest = {}
     for runtime in runtimes:
         version = version_components(runtime["version"])
@@ -50,13 +50,10 @@ def native_test_runtimes(runtimes):
 def test_cases(runtimes, macos_version, suite, *, platform=None):
     if platform == "macOS":
         runtimes = []
-    elif suite == "workspace":
-        runtimes = [max(runtimes, key=lambda runtime: version_components(runtime["version"]))]
     else:
-        runtimes = native_test_runtimes(runtimes)
+        runtimes = latest_runtimes_per_major(runtimes)
     cases = [
-        {"runtime": runtime["identifier"], "version": runtime["version"], "platform": "iOS",
-         "suite": "native" if suite == "all" and runtime != runtimes[-1] else suite}
+        {"runtime": runtime["identifier"], "version": runtime["version"], "platform": "iOS", "suite": suite}
         for runtime in runtimes
     ]
     if platform != "iOS":
