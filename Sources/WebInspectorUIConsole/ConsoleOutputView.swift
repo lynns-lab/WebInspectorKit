@@ -310,7 +310,9 @@ final class ConsoleOutputView: UIScrollView {
                 : String(localized: "console.empty.filter", table: "Console", bundle: WebInspectorUILocalization.bundle)
             emptyLabel.frame = visible.insetBy(dx: Self.padding.left, dy: 0)
         }
-        let pin = revealTailOnLayout || (!viewport.hasSelection && followsTail && (needsEdit || resized))
+        // A second layout can refine the height without any new messages or reader movement.
+        let scrolled = !resized && visible.origin != lastVisibleBounds.origin
+        let pin = revealTailOnLayout || (!viewport.hasSelection && followsTail && (needsEdit || !scrolled))
         revealTailOnLayout = false
         let tail = empty ? nil : textLayout.textRange(for: NSRange(location: textLayout.textStorage.length - 1, length: 1))
         func updateSize() {

@@ -1861,7 +1861,12 @@ struct ParentContainerTests {
 
         output.contentInset.bottom = 210
         output.layoutIfNeeded()
-        output.frame.size.height = 460
+        output.frame.size.height = 490
+        output.layoutIfNeeded()
+        #expect(output.bounds.maxY - output.adjustedContentInset.bottom == output.contentSize.height)
+        output.setNeedsLayout()
+        output.layoutIfNeeded()
+        output.append(.init(text: "next", level: "‹"))
         output.layoutIfNeeded()
         #expect(output.bounds.maxY - output.adjustedContentInset.bottom == output.contentSize.height)
     }
