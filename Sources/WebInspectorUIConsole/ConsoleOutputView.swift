@@ -313,11 +313,11 @@ final class ConsoleOutputView: UIScrollView {
         let pin = revealTailOnLayout || (!viewport.hasSelection && followsTail && (needsEdit || resized))
         revealTailOnLayout = false
         let tail = empty ? nil : textLayout.textRange(for: NSRange(location: textLayout.textStorage.length - 1, length: 1))
-        if pin, let tail {
-            manager.ensureLayout(for: tail)
-        }
         func updateSize() {
             // Laying out earlier paragraphs can move the last line past TextKit's estimated usage bounds.
+            if let tail, pin || (followsTail && !needsEdit) {
+                manager.ensureLayout(for: tail)
+            }
             let lastFragment = tail.flatMap { manager.textLayoutFragment(for: $0.location) }
             let textBottom: CGFloat
             if let lastFragment, lastFragment.state == .layoutAvailable,

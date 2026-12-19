@@ -1388,6 +1388,14 @@ struct ParentContainerTests {
         #expect(output.frame.maxY == controller.view.bounds.maxY)
         let promptBottom = prompt.frame.maxY
         #expect(promptBottom <= controller.view.safeAreaLayoutGuide.layoutFrame.maxY)
+        func expectLastLine(_ text: String) throws {
+            let last = try #require(output.accessibilityElements?.last as? WebInspectorTextFragmentView)
+            #expect(last.accessibilityLabel?.contains(text) == true)
+            let line = try #require(last.fragment.textLineFragments.first)
+            let bottom = last.fragment.layoutFragmentFrame.minY + line.typographicBounds.maxY
+            #expect(output.viewport.convert(CGPoint(x: 0, y: bottom), to: controller.view).y <= prompt.frame.minY)
+        }
+        try expectLastLine("Line 79")
         try #require(output.contentOffset.y > 0)
         output.contentOffset.y = -output.adjustedContentInset.top
         output.layoutIfNeeded()
@@ -1407,12 +1415,7 @@ struct ParentContainerTests {
             prompt.editor.text = text
             prompt.textViewDidChange(prompt.editor)
             window.layoutIfNeeded()
-            let last = try #require(output.accessibilityElements?.last as? WebInspectorTextFragmentView)
-            #expect(last.accessibilityLabel?.contains("Line 279") == true)
-            let line = try #require(last.fragment.textLineFragments.first)
-            let bottom = last.fragment.layoutFragmentFrame.minY + line.typographicBounds.maxY
-            let viewport = try #require(last.superview)
-            #expect(viewport.convert(CGPoint(x: 0, y: bottom), to: controller.view).y <= prompt.frame.minY)
+            try expectLastLine("Line 279")
         }
     }
 
@@ -1853,6 +1856,8 @@ struct ParentContainerTests {
         output.apply(.inserted(messages))
         output.layoutIfNeeded()
         #expect(output.bounds.maxY == output.contentSize.height)
+        let last = try #require(output.accessibilityElements?.last as? WebInspectorTextFragmentView)
+        #expect(last.accessibilityLabel?.contains("Message 99") == true)
 
         output.contentInset.bottom = 210
         output.layoutIfNeeded()
