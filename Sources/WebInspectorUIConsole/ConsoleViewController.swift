@@ -30,10 +30,13 @@ package final class ConsoleViewController: UIViewController, UISearchResultsUpda
 
     package override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = webInspectorBackgroundPolicy.backgroundColor
+        applyBackgroundFromTraits()
         if #available(iOS 26.0, *) {
             webInspectorRegisterForBackgroundTraitChanges { controller in
-                controller.view.backgroundColor = controller.webInspectorBackgroundPolicy.backgroundColor
+                controller.applyBackgroundFromTraits()
+            }
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (controller: ConsoleViewController, _) in
+                controller.applyBackgroundFromTraits()
             }
         }
 
@@ -65,6 +68,12 @@ package final class ConsoleViewController: UIViewController, UISearchResultsUpda
         }
 
         output.translatesAutoresizingMaskIntoConstraints = false
+        output.viewport.viewportBoundsProvider = { [weak self] in
+            guard let self else { return .zero }
+            var region = view.bounds
+            region.size.height = min(region.height, view.keyboardLayoutGuide.layoutFrame.minY + view.safeAreaInsets.bottom)
+            return output.viewport.convert(region, from: view)
+        }
         output.onInspect = { [weak self] objects in
             guard let self, let navigationController, navigationController.topViewController === self else { return }
             let detail = ConsoleObjectViewController(objects: objects, context: context)
@@ -76,16 +85,23 @@ package final class ConsoleViewController: UIViewController, UISearchResultsUpda
             self?.evaluate(command)
         }
         view.addSubview(prompt)
+        if #available(iOS 26.0, *) {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.edge = .bottom
+            interaction.scrollView = output
+            prompt.addInteraction(interaction)
+        }
         let safe = view.safeAreaLayoutGuide
-        let promptLimit = prompt.heightAnchor.constraint(lessThanOrEqualTo: output.heightAnchor, multiplier: 2.0 / 3.0)
+        let availableHeight = safe.topAnchor.anchorWithOffset(to: view.keyboardLayoutGuide.topAnchor)
+        let promptLimit = prompt.heightAnchor.constraint(lessThanOrEqualTo: availableHeight, multiplier: 0.4)
         promptLimit.priority = UILayoutPriority(998)
         let minimumHeight = prompt.heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
         minimumHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             output.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             output.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            output.topAnchor.constraint(equalTo: safe.topAnchor),
-            output.bottomAnchor.constraint(equalTo: prompt.topAnchor, constant: -8),
+            output.topAnchor.constraint(equalTo: view.topAnchor),
+            output.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             prompt.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
             prompt.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
             prompt.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
@@ -94,6 +110,22 @@ package final class ConsoleViewController: UIViewController, UISearchResultsUpda
         ])
 
         context.observeConsoleTranscript(self)
+    }
+
+    private func applyBackgroundFromTraits() {
+        view.backgroundColor = webInspectorBackgroundPolicy.backgroundColor
+        webInspectorConfigureScrollEdgeObservedScrollView(
+            output, backgroundColor: webInspectorBackgroundPolicy.backgroundColor, traitCollection: traitCollection
+        )
+    }
+
+    package override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let inset = view.safeAreaLayoutGuide.layoutFrame.maxY - prompt.frame.minY + 8
+        if output.contentInset.bottom != inset {
+            output.contentInset.bottom = inset
+            output.verticalScrollIndicatorInsets.bottom = inset
+        }
     }
 
     package func consoleMessagesDidChange(_ change: WebInspectorCollectionChange<ConsoleMessage>) {

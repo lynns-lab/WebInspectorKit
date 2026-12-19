@@ -17,6 +17,7 @@ package final class WebInspectorTextViewport: UIView, @preconcurrency NSTextView
     private let fragmentViews = NSMapTable<NSTextLayoutFragment, WebInspectorTextFragmentView>.weakToWeakObjects()
     private var staleViews: Set<WebInspectorTextFragmentView> = []
 
+    package var viewportBoundsProvider: (() -> CGRect)?
     package var configureFragment: ((WebInspectorTextFragmentView) -> Void)?
     package var backgroundColors: ((NSTextLayoutFragment) -> [CGColor])?
     private let findDecorations = WebInspectorFindDecorations()
@@ -64,6 +65,7 @@ package final class WebInspectorTextViewport: UIView, @preconcurrency NSTextView
     }
 
     package func viewportBounds(for controller: NSTextViewportLayoutController) -> CGRect {
+        if let viewportBoundsProvider { return viewportBoundsProvider() }
         guard let scrollView = superview as? UIScrollView else { return bounds }
         let insets = scrollView.adjustedContentInset
         let visible = scrollView.bounds
