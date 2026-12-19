@@ -204,6 +204,7 @@ def main():
     parser.add_argument("--suite", choices=("native", "workspace", "all"), required=True)
     parser.add_argument("--platform", choices=("iOS", "macOS"),
                         help="Test only this platform's build products")
+    parser.add_argument("--ios-major", help="Test only this installed iOS major version")
     parser.add_argument("--reuse-simulators", action="store_true",
                         help="Borrow available shutdown iPhones instead of creating fresh devices")
     parser.add_argument("--cleanup-simulator", action="store_true",
@@ -216,8 +217,11 @@ def main():
     runtimes = []
     if args.platform != "macOS":
         runtimes = supported_runtimes(json.loads(simctl("list", "runtimes", "--json"))["runtimes"])
+        if args.ios_major:
+            runtimes = [runtime for runtime in runtimes if runtime["version"].split(".")[0] == args.ios_major]
         if not runtimes:
-            raise ValueError("No available iOS runtime supported by CI is installed.")
+            platform = f"iOS {args.ios_major}" if args.ios_major else "iOS"
+            raise ValueError(f"No available {platform} runtime supported by CI is installed.")
     macos_version = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
     return run_tests(runtimes, macos_version, args.build_root, args.suite, platform=args.platform,
                      reuse_simulators=args.reuse_simulators)
