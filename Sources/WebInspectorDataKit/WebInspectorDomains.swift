@@ -298,8 +298,11 @@ public final class RuntimeInspector {
         owner = .presentation(UUID())
     }
 
-    isolated deinit {
-        discardConsoleResults()
+    deinit {
+        guard case .presentation = owner else { return }
+        performInspectorCleanup { [attachment, owner] in
+            attachment.context.releaseRuntimeObjects(ownedBy: owner)
+        }
     }
 
     package func discardConsoleResults() {

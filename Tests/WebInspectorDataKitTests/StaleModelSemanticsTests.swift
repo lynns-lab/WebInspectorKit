@@ -212,6 +212,21 @@ func foreignNetworkRequestKeepsItsResponseBodyFetchable() async throws {
 
 @MainActor
 @Test
+func releasingInspectorModelsOutsideASwiftTask() async {
+    // A synchronous main-queue callback can inherit thread-local bindings without a Swift task.
+    await withCheckedContinuation { done in
+        DispatchQueue.main.async {
+            TaskLocal(wrappedValue: false).withValue(true) {
+                let context = WebInspectorContext.preview()
+                withExtendedLifetime((context.dom.treeController(), NetworkBody(), WebInspector())) {}
+            }
+            done.resume()
+        }
+    }
+}
+
+@MainActor
+@Test
 func retainedRuntimeObjectAfterContextReleaseHasNoRemoteHandle() async throws {
     var context: WebInspectorContext? = WebInspectorContext.preview()
     context?.apply(

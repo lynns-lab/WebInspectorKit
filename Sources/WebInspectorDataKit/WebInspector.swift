@@ -86,8 +86,10 @@ public final class WebInspector {
         page = PageInspector(attachment: attachment)
     }
 
-    isolated deinit {
-        attachment.endForReleasedInspector()
+    deinit {
+        performInspectorCleanup { [attachment] in
+            attachment.endForReleasedInspector()
+        }
     }
 
     /// The progress of the latest ``attach(to:configuration:)`` or
@@ -203,5 +205,16 @@ public final class WebInspector {
     /// Suspends until every submitted call has been applied.
     package func waitUntilIdle() async {
         await attachment.waitUntilIdle()
+    }
+}
+
+// With thread-local bindings but no Swift task, older runtimes free a task
+// allocator marker in isolated deinit (swiftlang/swift#85204). Keep cleanup
+// synchronous on the main thread without retaining the object being released.
+func performInspectorCleanup(_ cleanup: @escaping @MainActor @Sendable () -> Void) {
+    if Thread.isMainThread {
+        MainActor.assumeIsolated { cleanup() }
+    } else {
+        Task { @MainActor in cleanup() }
     }
 }

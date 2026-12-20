@@ -356,11 +356,7 @@ final class RuntimeModelStore {
         }
     }
 
-    isolated deinit {
-        removeAllObjects()
-    }
-
-    private func removeAllObjects() {
+    func removeAllObjects() {
         for registration in registrations.values {
             registration.object.invalidateRemoteHandle()
         }

@@ -673,7 +673,7 @@ private extension WebSocketTimelineFrame.Kind {
 @Observable
 @MainActor
 public final class NetworkBody {
-    fileprivate final class ResponseFetchIdentity {}
+    fileprivate final class ResponseFetchIdentity: Sendable {}
 
     struct ResponseRevision: Equatable, Sendable {
         fileprivate let rawValue: UInt64
@@ -697,7 +697,7 @@ public final class NetworkBody {
         var task: Task<Void, Never>?
     }
 
-    static let invalidatedResponseFetchError = WebInspectorProxyError.disconnected(
+    nonisolated static let invalidatedResponseFetchError = WebInspectorProxyError.disconnected(
         "NetworkRequest is no longer registered in its WebInspectorContext."
     )
 
@@ -852,7 +852,7 @@ public final class NetworkBody {
         refreshTextRepresentation()
     }
 
-    isolated deinit {
+    deinit {
         responseFetch?.lease.completion.fulfill(
             .failure(Self.invalidatedResponseFetchError)
         )

@@ -350,7 +350,7 @@ package final class WebInspectorContext {
         return context
     }
 
-    isolated deinit {
+    deinit {
         startupTask?.cancel()
         currentPageRetargetTask?.cancel()
         currentPageCleanupTask?.cancel()
@@ -358,10 +358,24 @@ package final class WebInspectorContext {
         inspectorInspectResolutionTask?.cancel()
         inspectResolutionTask?.cancel()
         pageHighlightMaintenanceTask?.cancel()
-        cancelFrameDocumentLoadTasks()
-        styleEditor.cancelTasks()
-        stopEventPumps()
-        resolveEventPumpAppliedWaitersForTesting(result: false)
+        for task in frameDocumentLoadTasks.values {
+            task.cancel()
+        }
+        for pump in eventPumps {
+            pump.stop()
+        }
+        for waiter in orderedEventWaiters {
+            waiter.continuation.resume(returning: false)
+        }
+        #if DEBUG
+        for waiter in eventPumpAppliedWaitersForTesting.values {
+            waiter.continuation.resume(returning: false)
+        }
+        #endif
+        performInspectorCleanup { [styleEditor, runtimeStore] in
+            styleEditor.cancelTasks()
+            runtimeStore.removeAllObjects()
+        }
     }
 
     /// Starts observing the inspected page and rebuilding DataKit models.
