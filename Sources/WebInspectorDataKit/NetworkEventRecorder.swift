@@ -583,7 +583,8 @@ final class NetworkEventRecorder {
                     initiator: initiator,
                     navigationVisit: networkNavigationVisit(for: payload),
                     resourceType: resourceType,
-                    timestamp: timestamp,
+                    timestamp: nil,
+                    logicalStartTimestamp: timestamp,
                     chronologySequence: chronologySequence,
                     requestHeaderSource: .unavailable
                 )
@@ -654,7 +655,8 @@ final class NetworkEventRecorder {
                     initiator: nil,
                     navigationVisit: networkNavigationVisit(for: payload),
                     resourceType: resourceType,
-                    timestamp: timestamp,
+                    timestamp: nil,
+                    logicalStartTimestamp: timestamp,
                     chronologySequence: chronologySequence,
                     requestHeaderSource: .unavailable
                 )

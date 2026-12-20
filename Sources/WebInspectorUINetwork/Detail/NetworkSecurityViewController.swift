@@ -6,8 +6,7 @@ import WebInspectorUIBase
 @MainActor
 final class NetworkSecurityViewController: UICollectionViewController {
     private lazy var dataSource = makeDataSource()
-    private var currentSummary: NetworkSecuritySummary?
-    private var currentEpoch: NetworkSecurityRequestEpoch?
+    private var documentBuilder: NetworkSecurityDocumentBuilder?
     private var currentDocument = NetworkSecurityDocument(
         itemsBySection: [:],
         rowsByItemID: [:]
@@ -59,18 +58,40 @@ final class NetworkSecurityViewController: UICollectionViewController {
         renderCurrent(animatingDifferences: true)
     }
 
+    override func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let indexPath = indexPaths.first,
+              let id = dataSource.itemIdentifier(for: indexPath),
+              let value = currentDocument.rowsByItemID[id]?.value else { return nil }
+        return NetworkSharing.copyMenu(value)
+    }
+
+    var exportText: String? {
+        guard let documentBuilder else { return nil }
+        let document = documentBuilder.makeDocument(expandedLists: [.dnsNames, .ipAddresses])
+        return NetworkSecuritySectionID.allCases.compactMap { section -> String? in
+            guard let items = document.itemsBySection[section], !items.isEmpty else { return nil }
+            let lines = items.compactMap { id -> String? in
+                guard let row = document.rowsByItemID[id], row.disclosureList == nil else { return nil }
+                return row.value.map { "\(row.label): \($0)" } ?? row.label
+            }
+            return ([Self.sectionTitle(section)] + lines).joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
     func render(
-        _ summary: NetworkSecuritySummary,
-        epoch: NetworkSecurityRequestEpoch,
+        _ builder: NetworkSecurityDocumentBuilder,
         completion: (() -> Void)? = nil
     ) {
         loadViewIfNeeded()
-        let isSameEpoch = currentEpoch == epoch
+        let isSameEpoch = documentBuilder?.epoch == builder.epoch
         if isSameEpoch == false {
             expandedLists.removeAll(keepingCapacity: true)
         }
-        currentSummary = summary
-        currentEpoch = epoch
+        documentBuilder = builder
         renderCurrent(
             animatingDifferences: isSameEpoch,
             completion: completion
@@ -79,8 +100,7 @@ final class NetworkSecurityViewController: UICollectionViewController {
 
     func clear(completion: (() -> Void)? = nil) {
         loadViewIfNeeded()
-        currentSummary = nil
-        currentEpoch = nil
+        documentBuilder = nil
         currentDocument = NetworkSecurityDocument(itemsBySection: [:], rowsByItemID: [:])
         expandedLists.removeAll(keepingCapacity: false)
         dataSource.apply(
@@ -94,16 +114,12 @@ final class NetworkSecurityViewController: UICollectionViewController {
         animatingDifferences: Bool,
         completion: (() -> Void)? = nil
     ) {
-        guard let currentSummary, let currentEpoch else {
+        guard let documentBuilder else {
             clear(completion: completion)
             return
         }
         let previousItemIDs = Set(dataSource.snapshot().itemIdentifiers)
-        let document = NetworkSecurityDocumentBuilder(
-            summary: currentSummary,
-            epoch: currentEpoch,
-            expandedLists: expandedLists
-        ).makeDocument()
+        let document = documentBuilder.makeDocument(expandedLists: expandedLists)
         currentDocument = document
 
         var snapshot = NSDiffableDataSourceSnapshot<NetworkSecuritySectionID, NetworkSecurityItemID>()
@@ -138,10 +154,11 @@ final class NetworkSecurityViewController: UICollectionViewController {
                 cell.accessibilityLabel = nil
                 cell.accessibilityValue = nil
                 cell.accessibilityHint = nil
+                cell.accessibilityCustomActions = nil
                 cell.accessibilityTraits = []
                 return
             }
-            configure(cell, content: content)
+            configure(cell, kind: itemID.kind, content: content)
         }
         let dataSource = UICollectionViewDiffableDataSource<
             NetworkSecuritySectionID,
@@ -199,8 +216,10 @@ final class NetworkSecurityViewController: UICollectionViewController {
 
     private func configure(
         _ cell: UICollectionViewListCell,
+        kind: NetworkSecurityItemID.Kind,
         content: NetworkSecurityRowContent
     ) {
+        cell.accessibilityCustomActions = content.value.map { [NetworkSharing.copyAccessibilityAction($0)] }
         if let disclosureList = content.disclosureList {
             var configuration = UIListContentConfiguration.cell()
             configuration.text = content.label
@@ -225,7 +244,12 @@ final class NetworkSecurityViewController: UICollectionViewController {
             return
         }
 
-        var configuration = UIListContentConfiguration.valueCell()
+        var configuration: UIListContentConfiguration = switch kind {
+        case .subject, .dnsName, .ipAddress, .cipher, .policy, .reason, .address:
+            .subtitleCell()
+        default:
+            .valueCell()
+        }
         configuration.text = content.label
         configuration.textProperties.numberOfLines = 0
         configuration.textProperties.adjustsFontForContentSizeCategory = true
@@ -293,6 +317,8 @@ final class NetworkSecurityViewController: UICollectionViewController {
                 defaultValue: "Connection",
                 bundle: WebInspectorUILocalization.bundle
             )
+        case .policies:
+            String(localized: "network.security.policies", defaultValue: "Security Headers", bundle: WebInspectorUILocalization.bundle)
         case .certificate:
             String(
                 localized: "network.security.section.certificate",
@@ -341,7 +367,7 @@ extension NetworkSecurityViewController {
     }
 
     var currentEpochForTesting: NetworkSecurityRequestEpoch? {
-        currentEpoch
+        documentBuilder?.epoch
     }
 
     func rowContentForTesting(_ itemID: NetworkSecurityItemID) -> NetworkSecurityRowContent? {

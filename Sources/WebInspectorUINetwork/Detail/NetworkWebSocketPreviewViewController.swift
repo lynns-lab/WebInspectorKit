@@ -746,6 +746,27 @@ package final class NetworkWebSocketPreviewViewController: UICollectionViewContr
         }
     }
 
+    func transcript() -> (@Sendable () -> Data)? {
+        guard let epoch = requestEpoch, let entries = webSocket?.timelineEntries,
+              !renderedEntryIDs.isEmpty else { return nil }
+        // Capture the displayed prefix, but only format it if an activity requests it.
+        return { [rowContents, count = renderedEntryIDs.count] in
+            var data = Data()
+            for entry in entries.prefix(count) {
+                guard let row = rowContents[.timeline(epoch: epoch, entryID: entry.id)] else { continue }
+                if !data.isEmpty { data.append(contentsOf: "\n\n".utf8) }
+                data.append(contentsOf: row.subtitle.utf8)
+                data.append(0x0A)
+                if case .frame(let frame) = entry.kind, case .text(let text) = frame.payload {
+                    data.append(contentsOf: text.utf8)
+                } else {
+                    data.append(contentsOf: row.title.utf8)
+                }
+            }
+            return data
+        }
+    }
+
     private func contextMenuConfiguration(for itemID: ItemID) -> UIContextMenuConfiguration? {
         guard copyableTextPayload(for: itemID) != nil else {
             return nil

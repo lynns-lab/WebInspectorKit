@@ -87,6 +87,7 @@ struct NetworkDetailHeadersModeTests: NetworkDetailTestSupport {
         #expect(didRenderChain)
 
         let text = viewController.headersTextViewForTesting.renderedTextForTesting
+        #expect(viewController.detailText == text)
         let redirectRequest = try #require(text.range(of: "POST /start"))
         let redirectResponse = try #require(text.range(of: "302 Found"))
         let finalRequest = try #require(text.range(of: "GET /final"))
@@ -825,7 +826,7 @@ struct NetworkDetailHeadersModeTests: NetworkDetailTestSupport {
             url: request.url,
             responseHeaders: ["a": "b"],
             responseMimeType: "text/plain",
-            timestamp: 4
+            timestamp: try #require(request.responseReceivedTimestamp)
         )
 
         #expect(

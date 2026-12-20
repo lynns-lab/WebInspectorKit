@@ -5,6 +5,7 @@ import WebInspectorDataKit
 import ObservationBridge
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 private final class NetworkResponseBodyFetchObservationBinding {
@@ -114,6 +115,16 @@ package final class NetworkDetailViewController: UIViewController, ScrollableTab
         }
         return controller
     }()
+    private lazy var actionItem: UIBarButtonItem = {
+        let menu = UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.detailActions() ?? [])
+        }
+        let item = UIBarButtonItem(image: UIImage(systemName: "square.and.arrow.up"), menu: UIMenu(children: [menu]))
+        item.accessibilityIdentifier = "WebInspector.Network.DetailActions"
+        item.accessibilityLabel = NetworkSharing.shareTitle
+        return item
+    }()
+
     private lazy var requestPickerItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
             image: UIImage(systemName: "list.bullet"),
@@ -548,10 +559,7 @@ package final class NetworkDetailViewController: UIViewController, ScrollableTab
         observedRequest = request
         title = request.displayName
         showSecurity()
-        securityViewController.render(
-            request.securitySummary,
-            epoch: NetworkSecurityRequestEpoch(request: request)
-        )
+        securityViewController.render(NetworkSecurityDocumentBuilder(request: request))
     }
 
     private func setMode(_ nextMode: NetworkDetailViewController.Mode) {
@@ -655,12 +663,72 @@ package final class NetworkDetailViewController: UIViewController, ScrollableTab
     private func renderRequestPickerItem(subject: NetworkDetailSubject?) {
         guard let subject,
               subject.entryRequests.count > 1 else {
-            navigationItem.rightBarButtonItem = nil
+            navigationItem.rightBarButtonItems = subject == nil ? nil : [actionItem]
             dismissRequestPicker(animated: false)
             return
         }
-        navigationItem.rightBarButtonItem = requestPickerItem
+        navigationItem.rightBarButtonItems = [actionItem, requestPickerItem]
         requestPickerItem.accessibilityValue = String(subject.entryRequests.count)
+    }
+
+    var detailText: String? {
+        switch mode {
+        case .headers:
+            headersTextView.exportText
+        case .security:
+            securityViewController.exportText
+        case .cookies:
+            cookiesViewController.exportText
+        case .preview:
+            bodyViewController.exportText
+        }
+    }
+
+    func detailActions() -> [UIMenuElement] {
+        guard let request = observedRequest else { return [] }
+        var actions: [UIMenuElement] = []
+        let copyTitle = String(localized: "network.action.copy_all", defaultValue: "Copy All", bundle: WebInspectorUILocalization.bundle)
+        if mode == .preview, !webSocketPreviewViewController.view.isHidden,
+           let transcript = webSocketPreviewViewController.transcript() {
+            let name = "WebSocket.txt"
+            actions.append(shareAction(name: name, type: .utf8PlainText, data: transcript))
+            actions.append(UIAction(title: copyTitle, image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.itemProviders = [
+                    NetworkSharing.provider(name: name, type: .utf8PlainText, data: transcript)
+                ]
+            })
+        } else if let text = detailText, !text.isEmpty {
+            let name = "\(mode.title).txt"
+            actions.append(shareAction(name: name, type: .utf8PlainText) { Data(text.utf8) })
+            actions.append(NetworkSharing.copyAction(text, title: copyTitle))
+        } else if mode == .preview, let media = bodyViewController.exportMedia {
+            let name = "Preview." + (media.type.preferredFilenameExtension ?? "bin")
+            actions.append(shareAction(name: name, type: media.type) {
+                guard media.isBase64Encoded else { return Data(media.raw.utf8) }
+                guard let data = Data(base64Encoded: media.raw) else { throw CocoaError(.fileReadCorruptFile) }
+                return data
+            })
+        }
+        actions.append(UIMenu(
+            title: request.displayName,
+            options: .displayInline,
+            children: NetworkSharing.requestActions(request)
+        ))
+        return actions
+    }
+
+    private func shareAction(
+        name: String,
+        type: UTType,
+        data: @escaping @Sendable () throws -> Data
+    ) -> UIAction {
+        UIAction(title: NetworkSharing.shareTitle, image: UIImage(systemName: "square.and.arrow.up")) {
+            [weak self] _ in
+            guard let self else { return }
+            let controller = NetworkSharing.activityController(name: name, type: type, data: data)
+            controller.popoverPresentationController?.sourceItem = actionItem
+            present(controller, animated: true)
+        }
     }
 
     @objc private func presentRequestPicker() {
@@ -1253,7 +1321,7 @@ extension NetworkDetailViewController {
     }
 
     var requestPickerItemForTesting: UIBarButtonItem? {
-        navigationItem.rightBarButtonItem
+        navigationItem.rightBarButtonItems?.first { $0 === requestPickerItem }
     }
 
     func selectModeForTesting(_ mode: NetworkDetailViewController.Mode) {

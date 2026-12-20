@@ -161,6 +161,20 @@ extension NetworkDisplay {
             return .unknown
         }
 
+        static func exportType(mimeType: String?, url: String?) -> UTType {
+            let normalized = normalizedMIMEType(mimeType)
+            switch normalized {
+            case "image/apng", "image/x-png": return .png
+            case "image/jpg", "image/pjpeg": return .jpeg
+            default: break
+            }
+            if let normalized, !shouldInferFromURL(mimeType: normalized),
+               let type = contentType(mimeType: normalized), !type.isDynamic {
+                return type
+            }
+            return contentType(url: url) ?? .data
+        }
+
         private static func contentType(mimeType: String) -> UTType? {
             UTType(mimeType: mimeType, conformingTo: .data)
         }

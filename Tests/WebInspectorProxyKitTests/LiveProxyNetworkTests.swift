@@ -21,7 +21,7 @@ func transportBackendDecodesNetworkResponseEventForTargetRoute() async throws {
         transport,
         targetID: ProtocolTarget.ID("page-main"),
         method: "Network.responseReceived",
-        params: #"{"requestId":"request-1","frameId":"main-frame","loaderId":"main-loader","type":"Document","response":{"url":"https://example.test/","status":200,"statusText":"OK","mimeType":"text/html","headers":{"content-type":"text/html"},"source":"network","security":{"connection":{"protocol":"TLS 1.3","cipher":"","futureConnectionField":true},"certificate":{"subject":"","validFrom":1700000000.125,"validUntil":1800000000,"dnsNames":["www.example.test","example.test"],"ipAddresses":[],"futureCertificateField":"ignored"},"futureSecurityField":42}},"timestamp":12.5}"#
+        params: #"{"requestId":"request-1","frameId":"main-frame","loaderId":"main-loader","type":"Document","response":{"url":"https://example.test/","status":200,"statusText":"OK","mimeType":"text/html","headers":{"content-type":"text/html"},"source":"network","timing":{"fetchStart":11,"responseStart":125},"security":{"connection":{"protocol":"TLS 1.3","cipher":"","futureConnectionField":true},"certificate":{"subject":"","validFrom":1700000000.125,"validUntil":1800000000,"dnsNames":["www.example.test","example.test"],"ipAddresses":[],"futureCertificateField":"ignored"},"futureSecurityField":42}},"timestamp":12.5}"#
     )
 
     let event = try #require(try await value(of: eventTask))
@@ -61,6 +61,8 @@ func transportBackendDecodesNetworkResponseEventForTargetRoute() async throws {
     #expect(copiedResponse.requestHeaders == response.requestHeaders)
     #expect(copiedResponse.bodySize == response.bodySize)
     #expect(copiedResponse.origin == response.origin)
+    #expect(copiedResponse.timing?.fetchStart == 11)
+    #expect(copiedResponse.timing?.responseStart == 125)
     #expect(copiedResponse.security == Network.Security())
 }
 
@@ -132,7 +134,7 @@ func transportBackendPreservesPresentEmptyNetworkSecurity() async throws {
         transport,
         targetID: ProtocolTarget.ID("page-main"),
         method: "Network.loadingFinished",
-        params: #"{"requestId":"request-empty-security","timestamp":14,"metrics":{"securityConnection":{}}}"#
+        params: #"{"requestId":"request-empty-security","timestamp":14,"metrics":{"securityConnection":{},"priority":"high","connectionIdentifier":"98","isProxyConnection":false,"requestHeaderBytesSent":32,"requestBodyBytesSent":0,"responseHeaderBytesReceived":123}}"#
     )
 
     let events = try await value(of: eventTask)
@@ -170,6 +172,13 @@ func transportBackendPreservesPresentEmptyNetworkSecurity() async throws {
     let emptyMetricsConnection = try #require(metrics?.securityConnection)
     #expect(emptyMetricsConnection.tlsProtocol == nil)
     #expect(emptyMetricsConnection.cipher == nil)
+    let transfer = try #require(metrics).reporting(requestHeaders: [:]).reporting(securityConnection: emptyMetricsConnection)
+    #expect(transfer.priority == "high")
+    #expect(transfer.connectionIdentifier == "98")
+    #expect(transfer.isProxyConnection == false)
+    #expect(transfer.requestHeaderBytesSent == 32)
+    #expect(transfer.requestBodyBytesSent == 0)
+    #expect(transfer.responseHeaderBytesReceived == 123)
 }
 
 @Test

@@ -79,6 +79,7 @@ struct NetworkDetailBodyPreviewTests: NetworkDetailTestSupport {
                 && viewController.bodyViewControllerForTesting.syntaxViewForTesting.text == "name=Jane Doe"
         }
         #expect(didRenderBody)
+        #expect(viewController.detailText == "name=Jane Doe")
 
         model.selectRequest(emptyRequest)
 
@@ -93,6 +94,7 @@ struct NetworkDetailBodyPreviewTests: NetworkDetailTestSupport {
                 && viewController.bodyViewControllerForTesting.syntaxViewForTesting.text == emptyText
         }
         #expect(didReplaceBody)
+        #expect(viewController.detailText == nil)
         #expect(viewController.bodyViewControllerForTesting.syntaxViewForTesting.text.contains("Jane") == false)
     }
 

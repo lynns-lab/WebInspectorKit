@@ -1025,10 +1025,19 @@ struct NetworkListRenderingTests: NetworkDetailTestSupport {
         let oldEntry = try #require(cell.observedEntryForTesting)
         let entryID = try #require(model.entryID(containing: request.id))
 
+        func menu() -> UIContextMenuConfiguration? {
+            listViewController.collectionView(
+                listViewController.collectionViewForTesting,
+                contextMenuConfigurationForItemsAt: [indexPath],
+                point: .zero
+            )
+        }
+        #expect(menu() != nil)
         model.rebuildEntriesForTesting()
         let rebuiltEntry = try #require(model.entry(for: entryID))
         #expect(rebuiltEntry !== oldEntry)
         #expect(cell.observedEntryForTesting === oldEntry)
+        #expect(menu() == nil)
 
         listViewController.collectionViewForTesting.selectItem(
             at: indexPath,
@@ -1925,6 +1934,105 @@ struct NetworkListRenderingTests: NetworkDetailTestSupport {
         #expect(listViewController.displayRequestIDsEvaluationCountForTesting == evaluationCountBeforeHiddenUpdate)
         #expect(listViewController.snapshotApplyCountForTesting == snapshotApplyCountBeforeHiddenUpdate)
         #expect(listViewController.displayedRequestIDsForTesting == [request.id])
+    }
+
+    @Test
+    func transferUsesResourceTimingWhenResponseNotificationArrivesAfterFinish() async throws {
+        let context = makeContext()
+        let request = try #require(await applyRequest(
+            to: context, requestID: "timing", url: "https://example.test/", finishes: false
+        ))
+        request.finish(timestamp: 1.5, sourceMapURL: nil, metrics: nil)
+        let withoutTiming = NetworkTransferSummary(request: request)
+        #expect(withoutTiming.durationMilliseconds == 500)
+        #expect(withoutTiming.responseMilliseconds == nil)
+        #expect(withoutTiming.downloadMilliseconds == nil)
+
+        let data = Data(#"{"startTime":0.75,"fetchStart":1,"responseStart":125,"responseEnd":175,"connectStart":0,"secureConnectionStart":62.5,"connectEnd":93.75}"#.utf8)
+        let timing = try JSONDecoder().decode(Network.Response.Timing.self, from: data)
+        request.applyResponse(
+            Network.Response(status: 200, security: nil, timing: timing, origin: nil),
+            resourceType: .fetch, timestamp: 2
+        )
+        request.finish(timestamp: 1.5, sourceMapURL: nil, metrics: nil)
+        let summary = NetworkTransferSummary(request: request)
+        #expect(summary.durationMilliseconds == 750)
+        #expect(summary.responseMilliseconds == 375)
+        #expect(summary.downloadMilliseconds == 375)
+        #expect(summary.tlsMilliseconds == 31.25)
+        #expect(summary.connectionMilliseconds == nil)
+
+        request.applyMemoryCache(
+            response: Network.Response(status: 200, bodySize: 1024),
+            initiator: Network.Initiator(kind: "other"), resourceType: .fetch, timestamp: 3
+        )
+        let cached = NetworkTransferSummary(request: request)
+        #expect(cached.decodedBodyBytes == nil)
+        #expect(cached.responseBodyBytes == nil)
+        #expect(cached.downloadMilliseconds == nil)
+        #expect(cached.tlsMilliseconds == nil)
+    }
+
+    @Test
+    func summarySharesOnlyFilteredConnectionAndTransferFields() async throws {
+        let context = makeContext()
+        let id = Network.Request.ID("export")
+        let url = "https://user:password@example.test:8443/private?token=secret#fragment"
+        await context.apply(.requestWillBeSent(
+            id: id,
+            request: Network.Request(id: id, url: url, method: "POST", headers: ["Cookie": "secret"], postData: "private"),
+            resourceType: .fetch, redirectResponse: nil, timestamp: 1
+        ))
+        await context.apply(.responseReceived(
+            id: id, response: Network.Response(url: url, status: 200, headers: ["Set-Cookie": "secret"]),
+            resourceType: .fetch, timestamp: 1.25
+        ))
+        await context.apply(.loadingFinished(
+            id: id, timestamp: 2, sourceMapURL: nil,
+            metrics: Network.Metrics(networkProtocol: "h2", encodedDataLength: 0, decodedBodyLength: 64)
+        ))
+        _ = try #require(await applyRequest(
+            to: context, requestID: "other", url: "https://other.test/other",
+            responseHeaders: [:], responseMimeType: "text/plain"
+        ))
+        let model = NetworkPanelModel(context: context)
+        model.setSearchText("example.test")
+        let summaries = model.filteredRequests.map(NetworkRequestSummary.init)
+        #expect(summaries.count == 1)
+        let summary = try #require(summaries.first)
+        #expect(summary.host == "example.test")
+        #expect(summary.port == 8443)
+        #expect(summary.transfer.durationMilliseconds == 1000)
+        #expect(summary.transfer.responseMilliseconds == 250)
+        #expect(summary.transfer.downloadMilliseconds == 750)
+        #expect(summary.transfer.responseBodyBytes == 0)
+        #expect(summary.transfer.decodedBodyBytes == 64)
+        let json = String(decoding: try JSONEncoder().encode(summaries), as: UTF8.self)
+        for token in ["password", "private", "secret", "fragment", "other.test"] {
+            #expect(!json.contains(token))
+        }
+    }
+
+    @Test
+    func listPrioritizesNamesWhenResizingTheSameCell() async throws {
+        let context = makeContext()
+        _ = try #require(await applyRequest(
+            to: context,
+            requestID: "script",
+            url: "https://example.test/shared-components.js",
+            responseHeaders: ["content-type": "application/javascript"],
+            responseMimeType: "application/javascript"
+        ))
+        let model = NetworkPanelModel(context: context)
+        let cell = NetworkListCell(frame: CGRect(x: 0, y: 0, width: 390, height: 60))
+        cell.bind(entry: try #require(model.displayEntries.first), renderingActive: true)
+
+        for width: CGFloat in [390, 170, 390] {
+            cell.bounds.size.width = width
+            cell.layoutIfNeeded()
+            #expect(cell.accessories.count == (width == 170 ? 2 : 3))
+            #expect((cell.contentConfiguration as? UIListContentConfiguration)?.text == "shared-components.js")
+        }
     }
 
     @Test

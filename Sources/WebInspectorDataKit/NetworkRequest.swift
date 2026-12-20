@@ -1335,8 +1335,11 @@ public final class NetworkRequest: WebInspectorModel {
     /// Response headers keyed by header name.
     public private(set) var responseHeaders: [String: String]
 
-    /// Timestamp when the request was sent.
+    /// Timestamp when the request was sent. This is nil if WebKit only
+    /// reported a response or a memory cache hit without a send event.
     public private(set) var requestSentTimestamp: Double?
+
+    package private(set) var timing: Network.Response.Timing?
 
     /// Timestamp when the response was received.
     public private(set) var responseReceivedTimestamp: Double?
@@ -1416,6 +1419,7 @@ public final class NetworkRequest: WebInspectorModel {
         navigationVisit: NetworkNavigationVisit? = nil,
         resourceType: Network.ResourceType?,
         timestamp: Double?,
+        logicalStartTimestamp: Double? = nil,
         chronologySequence: UInt64 = 0,
         requestHeaderSource: NetworkRequestHeaderSource = .requestWillBeSent
     ) {
@@ -1423,7 +1427,7 @@ public final class NetworkRequest: WebInspectorModel {
         self.initiator = initiator
         self.navigationVisit = navigationVisit
         lifecycleRevision = 0
-        logicalStartTimestamp = timestamp
+        self.logicalStartTimestamp = logicalStartTimestamp ?? timestamp
         self.chronologySequence = chronologySequence
         self.resourceType = resourceType
         state = .pending
@@ -1437,6 +1441,7 @@ public final class NetworkRequest: WebInspectorModel {
         responseHeaders = [:]
         requestSentTimestamp = timestamp
         responseReceivedTimestamp = nil
+        timing = nil
         lastDataReceivedTimestamp = nil
         finishedOrFailedTimestamp = nil
         decodedDataLength = 0
@@ -1676,6 +1681,7 @@ public final class NetworkRequest: WebInspectorModel {
         responseHeaders = [:]
         requestSentTimestamp = timestamp
         responseReceivedTimestamp = nil
+        timing = nil
         lastDataReceivedTimestamp = nil
         finishedOrFailedTimestamp = nil
         decodedDataLength = 0
@@ -1714,6 +1720,7 @@ public final class NetworkRequest: WebInspectorModel {
         responseHeaders = [:]
         requestSentTimestamp = timestamp
         responseReceivedTimestamp = nil
+        timing = nil
         lastDataReceivedTimestamp = nil
         finishedOrFailedTimestamp = nil
         decodedDataLength = 0
@@ -1746,6 +1753,7 @@ public final class NetworkRequest: WebInspectorModel {
         mimeType = response.mimeType
         responseSource = response.source?.rawValue
         responseHeaders = response.headers
+        timing = response.timing
         security = response.security
         if let requestHeaders = response.requestHeaders {
             updateRequestHeaders(requestHeaders, source: .response)
@@ -1818,11 +1826,11 @@ public final class NetworkRequest: WebInspectorModel {
         responseSource = "memory-cache"
         sourceMapURL = nil
         responseHeaders = response.headers
+        timing = response.timing
         if let requestHeaders = response.requestHeaders {
             currentRequest.headers = requestHeaders
             requestHeaderSource = .response
         }
-        requestSentTimestamp = timestamp
         responseReceivedTimestamp = timestamp
         lastDataReceivedTimestamp = nil
         finishedOrFailedTimestamp = timestamp

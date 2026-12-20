@@ -8,6 +8,7 @@ import Observation
 import ObservationBridge
 import SyntaxEditorUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class NetworkBodyViewController: UIViewController {
@@ -63,6 +64,27 @@ final class NetworkBodyViewController: UIViewController {
     }()
     private var bodyObservation: PortableObservationTracking.Token?
     private weak var scrollEdgeSink: NetworkDetailScrollEdgeController?
+
+    var exportText: String? {
+        guard let body = surface.body, case .loaded = body.phase else { return nil }
+        if case .syntax = previewRenderState.surface {
+            if surface.metadata?.sourcePolicy == .syntax { return syntaxSource(for: body) }
+            if body.textRepresentation != nil { return syntaxModel.text }
+        }
+        // WebKit flattens postData to a string and can omit file parts.
+        // Preserve the reported string without claiming to reproduce the upload.
+        if body.role == .request, !body.isBase64Encoded { return body.full }
+        return nil
+    }
+
+    var exportMedia: (raw: String, isBase64Encoded: Bool, type: UTType)? {
+        guard case .body(let body, let metadata) = surface,
+              case .loaded = body.phase, let raw = body.full,
+              body.role == .response || body.isBase64Encoded else { return nil }
+        let type = NetworkDisplay.MediaPreviewSupport.exportType(mimeType: metadata?.mimeType, url: metadata?.url)
+        return (raw, body.isBase64Encoded, type)
+    }
+
     private var surface = NetworkBodySurface.none
     private var isRenderingActive = false
     private var mediaPlayerViewController: AVPlayerViewController?
@@ -306,6 +328,12 @@ final class NetworkBodyViewController: UIViewController {
         applyBodyDisplay(text: text, syntaxKind: .plainText)
     }
 
+    private func syntaxSource(for body: NetworkBody) -> String? {
+        guard let rawBody = body.full else { return nil }
+        guard body.isBase64Encoded else { return rawBody }
+        return Data(base64Encoded: rawBody).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     private func renderBody(_ body: NetworkBody) {
         guard isRenderingActive else {
             return
@@ -314,20 +342,11 @@ final class NetworkBodyViewController: UIViewController {
         let syntaxKind: NetworkBody.SyntaxKind
 
         if case .loaded = body.phase,
-           surface.metadata?.sourcePolicy == .syntax,
-           let rawBody = body.full {
+           surface.metadata?.sourcePolicy == .syntax {
             textPreviewCoordinator.cancel()
             hideMediaPreview()
-            let syntaxBody: String?
-            if body.isBase64Encoded {
-                syntaxBody = Data(base64Encoded: rawBody).flatMap {
-                    String(data: $0, encoding: .utf8)
-                }
-            } else {
-                syntaxBody = rawBody
-            }
             applyBodyDisplay(
-                text: syntaxBody ?? unavailableBodyText,
+                text: syntaxSource(for: body) ?? unavailableBodyText,
                 syntaxKind: body.sourceSyntaxKind
             )
             return

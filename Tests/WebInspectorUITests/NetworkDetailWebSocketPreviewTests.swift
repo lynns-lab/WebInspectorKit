@@ -107,6 +107,9 @@ struct NetworkDetailWebSocketPreviewTests: NetworkDetailTestSupport {
             timestamp: 17
         )))
         await context.apply(.webSocket(.closed(id: requestID, timestamp: 18)))
+        let transfer = NetworkTransferSummary(request: request)
+        #expect(transfer.decodedBodyBytes == nil)
+        #expect(transfer.downloadMilliseconds == nil)
 
         let frameScheduler = ManualNetworkFrameScheduler()
         let viewController = NetworkWebSocketPreviewViewController(frameScheduler: frameScheduler)
@@ -179,6 +182,9 @@ struct NetworkDetailWebSocketPreviewTests: NetworkDetailTestSupport {
         #expect(contents[9].style == .error)
         #expect(contents[9].title == "decode failed")
         #expect(contents[10].style == .lifecycle)
+        let transcript = try #require(viewController.transcript())
+        let exported = String(decoding: transcript(), as: UTF8.self)
+        #expect(exported.contains("hello\nworld"))
         let copiedText = contents.flatMap {
             [$0.title, $0.subtitle, $0.accessibilityLabel, $0.accessibilityValue]
         }.joined(separator: "\n")
@@ -191,6 +197,7 @@ struct NetworkDetailWebSocketPreviewTests: NetworkDetailTestSupport {
             "VU5LTk9XTl9TRUNSRVQ=",
         ] {
             #expect(copiedText.contains(secret) == false)
+            #expect(!exported.contains(secret))
         }
 
         viewController.collectionView.layoutIfNeeded()
