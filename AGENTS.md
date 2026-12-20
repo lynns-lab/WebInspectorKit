@@ -2,8 +2,8 @@
 
 ## Releases
 
-- `Scripts/release.py start` creates the approved
-  tag and draft, then starts the workflow that validates and publishes it.
+- For an approved release, use [the release script](Scripts/release.py).
+  Run `python3 Scripts/release.py start --help` for the required arguments.
 
 ## Testing
 
