@@ -337,11 +337,6 @@ final class DOMTreeState {
         parentByNodeID = snapshot.parentByNodeID
     }
 
-    isolated deinit {
-        updateRelay.finish()
-        revealRequestRelay.finish()
-    }
-
     func applySnapshot(
         rootNode: DOMNode?,
         selectedNode: DOMNode?,
