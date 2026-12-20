@@ -23,7 +23,7 @@ struct NetworkDetailSecurityModeTests: NetworkDetailTestSupport {
             subject: "CN=live.example.test",
             validFrom: Date(timeIntervalSince1970: 1_000.125),
             validUntil: Date(timeIntervalSince1970: 2_000.875),
-            dnsNames: ["live.example.test"],
+            dnsNames: ["live.example.test", "a.test", "b.test", "c.test", "d.test", "hidden.test"],
             ipAddresses: []
         )
         await context.apply(.requestWillBeSent(
@@ -42,7 +42,8 @@ struct NetworkDetailSecurityModeTests: NetworkDetailTestSupport {
             response: Network.Response(
                 url: "https://live.example.test/data",
                 status: 200,
-                mimeType: "application/json"
+                mimeType: "application/json",
+                headers: ["sTRict-Transport-Security": "max-age=3600", "Set-Cookie": "sid=private"]
             ).reporting(security: Network.Security(certificate: certificate)),
             resourceType: .fetch,
             timestamp: 2
@@ -82,7 +83,7 @@ struct NetworkDetailSecurityModeTests: NetworkDetailTestSupport {
             id: requestID,
             timestamp: 3,
             sourceMapURL: nil,
-            metrics: Network.Metrics().reporting(securityConnection: Network.Security.Connection(
+            metrics: Network.Metrics(networkProtocol: "h2", remoteAddress: "[::1]:443").reporting(securityConnection: Network.Security.Connection(
                 tlsProtocol: "TLS 1.3",
                 cipher: "AES_128_GCM_SHA256"
             ))
@@ -101,6 +102,22 @@ struct NetworkDetailSecurityModeTests: NetworkDetailTestSupport {
                 })
         })
         #expect(request.security?.certificate == certificate)
+        #expect(securityController.expandedListsForTesting.isEmpty)
+        let text = try #require(viewController.detailText)
+        #expect(text.contains("hidden.test"))
+        #expect(text.contains("max-age=3600"))
+        #expect(!text.contains("sid=private"))
+        #expect(text.contains("h2"))
+        #expect(text.contains("[::1]:443"))
+        #expect(text.contains("TLS 1.3"))
+        #expect(viewController.navigationItem.rightBarButtonItems?.first?.accessibilityIdentifier == "WebInspector.Network.DetailActions")
+        #expect(viewController.detailActions().count == 3)
+        let index = try #require(securityController.snapshotForTesting.indexOfSection(.certificate))
+        #expect(securityController.collectionView(
+            securityController.collectionView,
+            contextMenuConfigurationForItemsAt: [IndexPath(item: 0, section: index)],
+            point: .zero
+        ) != nil)
         #expect(viewController.responseBodyFetchObservationDeliveryForTesting == nil)
         #expect(request.responseBody.phase == .available)
     }

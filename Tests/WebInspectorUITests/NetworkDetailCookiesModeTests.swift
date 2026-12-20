@@ -305,6 +305,13 @@ struct NetworkDetailCookiesModeTests: NetworkDetailTestSupport {
             "network.cookies.value.yes",
             defaultValue: "Yes"
         )
+        #expect(viewController.exportText.contains("session"))
+        #expect(viewController.exportText.contains("Priority=High"))
+        #expect(viewController.collectionView(
+            viewController.collectionView,
+            contextMenuConfigurationForItemsAt: [IndexPath(item: 0, section: 1)],
+            point: .zero
+        ) != nil)
         #expect(content.fields.count == 11)
         #expect(content.fields.map(\.label).contains(nameLabel))
         #expect(content.fields.map(\.label).contains(maxAgeLabel))

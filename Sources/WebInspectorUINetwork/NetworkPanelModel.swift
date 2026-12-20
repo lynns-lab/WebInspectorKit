@@ -454,6 +454,13 @@ package final class NetworkPanelModel {
         visibleEntryIDs.compactMap { entriesByID[$0] }
     }
 
+    var filteredRequests: [NetworkRequest] {
+        let criteria = displayCriteria
+        return displayEntries.flatMap { entry in
+            entry.requests.filter { criteria.matches($0) }
+        }
+    }
+
     package var displayRequestIDs: [NetworkRequest.ID] {
         displayEntries.map { $0.representativeRequest.id }
     }
@@ -821,7 +828,7 @@ package final class NetworkPanelModel {
                     entry,
                     topologyChangedEntryIDs: &topologyChangedEntryIDs
                 )
-                if hasActiveDisplayCriteria {
+                if displayCriteria.isActive {
                     affectedEntryIDs.insert(nextEntryID)
                 }
             } else {
@@ -872,7 +879,7 @@ package final class NetworkPanelModel {
                     topologyChangedEntryIDs: &topologyChangedEntryIDs
                 )
             }
-            if hasActiveDisplayCriteria {
+            if displayCriteria.isActive {
                 affectedEntryIDs.insert(previousEntry.id)
             }
             return
@@ -895,7 +902,7 @@ package final class NetworkPanelModel {
                 entry,
                 topologyChangedEntryIDs: &topologyChangedEntryIDs
             )
-            if hasActiveDisplayCriteria {
+            if displayCriteria.isActive {
                 affectedEntryIDs.insert(nextEntryID)
             }
         } else {
@@ -945,7 +952,7 @@ package final class NetworkPanelModel {
                 entry,
                 topologyChangedEntryIDs: &topologyChangedEntryIDs
             )
-            if hasActiveDisplayCriteria {
+            if displayCriteria.isActive {
                 affectedEntryIDs.insert(entry.id)
             }
         }
@@ -1073,31 +1080,34 @@ package final class NetworkPanelModel {
 #if DEBUG
         filterEvaluationCountStorageForTesting &+= 1
 #endif
-        let searchText = normalizedSearchText
-        let categories = NetworkRequest.ResourceCategory.networkCategories(
-            for: effectiveResourceFilters
-        )
-        guard searchText.isEmpty == false || categories.isEmpty == false else {
-            return true
-        }
-        for request in entry.requests {
+        let criteria = displayCriteria
+        guard criteria.isActive else { return true }
+        return entry.requests.contains { request in
 #if DEBUG
             memberTraversalCountStorageForTesting &+= 1
 #endif
-            if (searchText.isEmpty || request.searchableText.localizedStandardContains(searchText))
-                && (categories.isEmpty || categories.contains(request.resourceCategory)) {
-                return true
-            }
+            return criteria.matches(request)
         }
-        return false
     }
 
-    private var normalizedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    private struct DisplayCriteria {
+        let searchText: String
+        let categories: Set<NetworkRequest.ResourceCategory>
+
+        var isActive: Bool { !searchText.isEmpty || !categories.isEmpty }
+
+        @MainActor
+        func matches(_ request: NetworkRequest) -> Bool {
+            (searchText.isEmpty || request.searchableText.localizedStandardContains(searchText))
+                && (categories.isEmpty || categories.contains(request.resourceCategory))
+        }
     }
 
-    private var hasActiveDisplayCriteria: Bool {
-        normalizedSearchText.isEmpty == false || effectiveResourceFilters.isEmpty == false
+    private var displayCriteria: DisplayCriteria {
+        DisplayCriteria(
+            searchText: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+            categories: NetworkRequest.ResourceCategory.networkCategories(for: effectiveResourceFilters)
+        )
     }
 
     private func listEntryID(for request: NetworkRequest) -> NetworkListEntry.ID {

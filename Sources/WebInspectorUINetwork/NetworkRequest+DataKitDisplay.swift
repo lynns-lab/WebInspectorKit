@@ -137,3 +137,39 @@ extension NetworkDisplay {
         return formatter.string(fromByteCount: Int64(length))
     }
 }
+
+// Use an explicit set of fields. Requests may contain credentials in the URL,
+// headers, body and even error messages.
+struct NetworkRequestSummary: Encodable, Sendable {
+    let scheme: String?
+    let host: String?
+    let port: Int?
+    let method: String
+    let status: Int?
+    let redirectCount: Int
+    let networkProtocol: String?
+    let remoteAddress: String?
+    let connectionIdentifier: String?
+    let isProxyConnection: Bool?
+    let tlsProtocol: String?
+    let cipher: String?
+    let transfer: NetworkTransferSummary
+
+    @MainActor
+    init(_ request: NetworkRequest) {
+        let url = URLComponents(string: request.url)
+        scheme = url?.scheme
+        host = url?.host
+        port = url?.port
+        method = request.method
+        status = request.status
+        redirectCount = request.redirects.count
+        networkProtocol = request.metrics?.networkProtocol
+        remoteAddress = request.metrics?.remoteAddress
+        connectionIdentifier = request.metrics?.connectionIdentifier
+        isProxyConnection = request.metrics?.isProxyConnection
+        tlsProtocol = request.security?.connection?.tlsProtocol
+        cipher = request.security?.connection?.cipher
+        transfer = NetworkTransferSummary(request: request)
+    }
+}

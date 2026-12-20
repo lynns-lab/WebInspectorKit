@@ -259,6 +259,21 @@ public enum Network {
 
     /// A network response payload reported by WebKit.
     public struct Response: Sendable {
+        // WebKit reports fetchStart in seconds and the other phases as
+        // millisecond offsets from fetchStart. A zero offset means unavailable.
+        package struct Timing: Decodable, Sendable {
+            package let startTime: Double?
+            package let fetchStart: Double?
+            package let domainLookupStart: Double?
+            package let domainLookupEnd: Double?
+            package let connectStart: Double?
+            package let secureConnectionStart: Double?
+            package let connectEnd: Double?
+            package let responseStart: Double?
+        }
+
+        package let timing: Timing?
+
         /// The response URL.
         public let url: String?
 
@@ -333,6 +348,7 @@ public enum Network {
                 requestHeaders: requestHeaders,
                 bodySize: bodySize,
                 security: security,
+                timing: timing,
                 origin: origin
             )
         }
@@ -347,6 +363,7 @@ public enum Network {
             requestHeaders: [String: String]? = nil,
             bodySize: Int? = nil,
             security: Security?,
+            timing: Timing? = nil,
             origin: Request.Origin?
         ) {
             self.url = url
@@ -358,6 +375,7 @@ public enum Network {
             self.requestHeaders = requestHeaders
             self.bodySize = bodySize
             self.security = security
+            self.timing = timing
             self.origin = origin
         }
     }
@@ -386,6 +404,13 @@ public enum Network {
 
     /// Transfer metrics reported when loading finishes.
     public struct Metrics: Sendable {
+        package internal(set) var priority: String?
+        package internal(set) var connectionIdentifier: String?
+        package internal(set) var isProxyConnection: Bool?
+        package internal(set) var requestHeaderBytesSent: Int?
+        package internal(set) var requestBodyBytesSent: Int?
+        package internal(set) var responseHeaderBytesReceived: Int?
+
         /// The protocol timestamp associated with the metrics.
         public let timestamp: Double?
 
@@ -396,7 +421,7 @@ public enum Network {
         public let remoteAddress: String?
 
         /// Request headers transmitted over the network, if WebKit reported them.
-        public let requestHeaders: [String: String]?
+        public internal(set) var requestHeaders: [String: String]?
 
         /// Encoded bytes transferred over the network.
         public let encodedDataLength: Int?
@@ -405,7 +430,7 @@ public enum Network {
         public let decodedBodyLength: Int?
 
         /// Security connection metadata observed when loading completed.
-        public let securityConnection: Security.Connection?
+        public internal(set) var securityConnection: Security.Connection?
 
         /// Creates network transfer metrics.
         public init(
@@ -415,28 +440,18 @@ public enum Network {
             encodedDataLength: Int? = nil,
             decodedBodyLength: Int? = nil
         ) {
-            self.init(
-                timestamp: timestamp,
-                networkProtocol: networkProtocol,
-                remoteAddress: remoteAddress,
-                encodedDataLength: encodedDataLength,
-                decodedBodyLength: decodedBodyLength,
-                requestHeaders: nil,
-                securityConnection: nil
-            )
+            self.timestamp = timestamp
+            self.networkProtocol = networkProtocol
+            self.remoteAddress = remoteAddress
+            self.encodedDataLength = encodedDataLength
+            self.decodedBodyLength = decodedBodyLength
         }
 
         /// Returns a copy that records request headers reported by WebKit.
         public func reporting(requestHeaders: [String: String]) -> Metrics {
-            Metrics(
-                timestamp: timestamp,
-                networkProtocol: networkProtocol,
-                remoteAddress: remoteAddress,
-                encodedDataLength: encodedDataLength,
-                decodedBodyLength: decodedBodyLength,
-                requestHeaders: requestHeaders,
-                securityConnection: securityConnection
-            )
+            var copy = self
+            copy.requestHeaders = requestHeaders
+            return copy
         }
 
         /// Returns a copy that records security connection metadata reported
@@ -445,33 +460,9 @@ public enum Network {
         /// The metadata is descriptive and does not represent a trust,
         /// validity, or encrypted-transport verdict.
         public func reporting(securityConnection: Security.Connection) -> Metrics {
-            Metrics(
-                timestamp: timestamp,
-                networkProtocol: networkProtocol,
-                remoteAddress: remoteAddress,
-                encodedDataLength: encodedDataLength,
-                decodedBodyLength: decodedBodyLength,
-                requestHeaders: requestHeaders,
-                securityConnection: securityConnection
-            )
-        }
-
-        package init(
-            timestamp: Double? = nil,
-            networkProtocol: String? = nil,
-            remoteAddress: String? = nil,
-            encodedDataLength: Int? = nil,
-            decodedBodyLength: Int? = nil,
-            requestHeaders: [String: String]?,
-            securityConnection: Security.Connection?
-        ) {
-            self.timestamp = timestamp
-            self.networkProtocol = networkProtocol
-            self.remoteAddress = remoteAddress
-            self.encodedDataLength = encodedDataLength
-            self.decodedBodyLength = decodedBodyLength
-            self.requestHeaders = requestHeaders
-            self.securityConnection = securityConnection
+            var copy = self
+            copy.securityConnection = securityConnection
+            return copy
         }
     }
 

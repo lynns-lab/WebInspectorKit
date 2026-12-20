@@ -1294,6 +1294,11 @@ func groupedFilterRequiresOneMemberToMatchSearchAndResourceFilter() async {
     model.setSearchText("alpha")
     #expect(model.displayEntries.count == 1)
     #expect(model.displayEntries[0].requests.count == 2)
+    #expect(model.filteredRequests.map(\.url) == ["https://example.test/alpha.js"])
+    model.setSearchText("")
+    #expect(model.filteredRequests.count == 1)
+    model.clearResourceFilters()
+    #expect(model.filteredRequests.count == 2)
 }
 
 @Test

@@ -625,6 +625,7 @@ private struct ResponsePayload: Decodable {
     var source: String?
     var requestHeaders: [String: String]?
     var security: SecurityPayload?
+    var timing: Network.Response.Timing?
 
     func proxyResponse(
         fallbackURL: String?,
@@ -641,6 +642,7 @@ private struct ResponsePayload: Decodable {
             requestHeaders: requestHeaders,
             bodySize: bodySize,
             security: security?.proxySecurity,
+            timing: timing,
             origin: origin
         )
     }
@@ -693,6 +695,12 @@ private struct SecurityCertificatePayload: Decodable {
 private struct MetricsPayload: Decodable {
     var networkProtocol: String?
     var remoteAddress: String?
+    var priority: String?
+    var connectionIdentifier: String?
+    var isProxyConnection: Bool?
+    var requestHeaderBytesSent: Int?
+    var requestBodyBytesSent: Int?
+    var responseHeaderBytesReceived: Int?
     var requestHeaders: [String: String]?
     var responseBodyBytesReceived: Int?
     var responseBodyDecodedSize: Int?
@@ -701,6 +709,12 @@ private struct MetricsPayload: Decodable {
     enum CodingKeys: String, CodingKey {
         case networkProtocol = "protocol"
         case remoteAddress
+        case priority
+        case connectionIdentifier
+        case isProxyConnection
+        case requestHeaderBytesSent
+        case requestBodyBytesSent
+        case responseHeaderBytesReceived
         case requestHeaders
         case responseBodyBytesReceived
         case responseBodyDecodedSize
@@ -708,15 +722,22 @@ private struct MetricsPayload: Decodable {
     }
 
     func proxyMetrics(timestamp: Double) -> Network.Metrics {
-        Network.Metrics(
+        var metrics = Network.Metrics(
             timestamp: timestamp,
             networkProtocol: networkProtocol,
             remoteAddress: remoteAddress,
             encodedDataLength: responseBodyBytesReceived,
-            decodedBodyLength: responseBodyDecodedSize,
-            requestHeaders: requestHeaders,
-            securityConnection: securityConnection?.proxyConnection
+            decodedBodyLength: responseBodyDecodedSize
         )
+        metrics.priority = priority
+        metrics.connectionIdentifier = connectionIdentifier
+        metrics.isProxyConnection = isProxyConnection
+        metrics.requestHeaderBytesSent = requestHeaderBytesSent
+        metrics.requestBodyBytesSent = requestBodyBytesSent
+        metrics.responseHeaderBytesReceived = responseHeaderBytesReceived
+        metrics.requestHeaders = requestHeaders
+        metrics.securityConnection = securityConnection?.proxyConnection
+        return metrics
     }
 }
 

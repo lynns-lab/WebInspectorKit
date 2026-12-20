@@ -60,6 +60,7 @@ package final class NetworkListCell: UICollectionViewListCell {
     package func unbind() {
         cancelEntryObservation()
         observedEntry = nil
+        accessibilityValue = nil
         render(displayName: "", statusSeverity: .neutral, fileTypeLabel: "")
     }
 
@@ -100,25 +101,39 @@ package final class NetworkListCell: UICollectionViewListCell {
         fileTypeLabel.adjustsFontForContentSizeCategory = true
 
         contentConfiguration = Self.makeContentConfiguration()
-        accessories = [
-            .customView(
-                configuration: .init(
-                    customView: statusIndicatorView,
-                    placement: .leading(),
-                    reservedLayoutWidth: .custom(8),
-                    maintainsFixedSize: true
-                )
-            ),
-            .customView(
-                configuration: .init(
-                    customView: fileTypeLabel,
-                    placement: .trailing(),
-                    reservedLayoutWidth: .actual,
-                    maintainsFixedSize: false
-                )
-            ),
-            .disclosureIndicator(),
+        updateAccessories()
+    }
+
+    override package func layoutSubviews() {
+        updateAccessories()
+        super.layoutSubviews()
+    }
+
+    private func updateAccessories() {
+        // Leave room for the status dot, disclosure indicator and a readable name.
+        let nameWidth = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traitCollection).pointSize * 9
+        let availableWidth = bounds.width - layoutMargins.left - layoutMargins.right - 64
+        let showsType = availableWidth >= nameWidth + fileTypeLabel.intrinsicContentSize.width
+        guard accessories.isEmpty || showsType != (accessories.count == 3) else { return }
+
+        var items: [UICellAccessory] = [
+            .customView(configuration: .init(
+                customView: statusIndicatorView,
+                placement: .leading(),
+                reservedLayoutWidth: .custom(8),
+                maintainsFixedSize: true
+            ))
         ]
+        if showsType {
+            items.append(.customView(configuration: .init(
+                customView: fileTypeLabel,
+                placement: .trailing(),
+                reservedLayoutWidth: .actual,
+                maintainsFixedSize: false
+            )))
+        }
+        items.append(.disclosureIndicator())
+        accessories = items
     }
 
     private func render(
@@ -134,10 +149,12 @@ package final class NetworkListCell: UICollectionViewListCell {
         let requests = entry.requests
         let representativeRequest = entry.representativeRequest
         let countSuffix = requests.count > 1 ? " ×\(requests.count)" : ""
+        let typeAndCount = representativeRequest.fileTypeLabel + countSuffix
+        accessibilityValue = typeAndCount
         render(
             displayName: representativeRequest.displayName,
             statusSeverity: entry.statusSeverity,
-            fileTypeLabel: representativeRequest.fileTypeLabel + countSuffix
+            fileTypeLabel: typeAndCount
         )
     }
 
@@ -160,6 +177,7 @@ package final class NetworkListCell: UICollectionViewListCell {
         }
         if self.fileTypeLabel.text != fileTypeLabel {
             self.fileTypeLabel.text = fileTypeLabel
+            setNeedsLayout()
         }
     }
 

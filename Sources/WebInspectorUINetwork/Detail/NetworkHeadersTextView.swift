@@ -38,6 +38,8 @@ final class NetworkHeadersTextView: UIView {
         return view
     }()
     private var sectionRules: [SectionRule] = []
+    var exportText: String? { renderedSignature?.visibleText }
+
     private var renderedSignature: NetworkHeadersTextDocumentSignature?
     private var renderedSubject: NetworkDetailSubject?
     var requestPreviewAction: (@MainActor (NetworkDetailSubject, NetworkRequest) -> Void)?

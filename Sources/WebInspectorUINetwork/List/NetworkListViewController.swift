@@ -5,6 +5,7 @@ import ObservationBridge
 import UIHostingMenu
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 package final class NetworkListViewController: UICollectionViewController, UISearchResultsUpdating {
@@ -268,7 +269,9 @@ package final class NetworkListViewController: UICollectionViewController, UISea
         rootView: NetworkListFilterMenuView(model: model)
     )
     private lazy var overflowHostingMenu = UIHostingMenu(
-        rootView: NetworkListOverflowMenuView(model: model)
+        rootView: NetworkListOverflowMenuView(model: model) { [weak self] in
+            self?.shareSummary()
+        }
     )
     private lazy var filterItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
@@ -619,6 +622,32 @@ package final class NetworkListViewController: UICollectionViewController, UISea
         (try? overflowHostingMenu.menu()) ?? UIMenu()
     }
 
+    private func shareSummary() {
+        let entries = model.filteredRequests.map(NetworkRequestSummary.init)
+        let controller = NetworkSharing.activityController(name: "Network.json", type: .json) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            return try encoder.encode(entries)
+        }
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.safeAreaInsets.top, width: 1, height: 1)
+        }
+        present(controller, animated: true)
+    }
+
+    override package func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let path = indexPaths.first,
+              let entry = visibleEntry(at: path) else { return nil }
+        let request = entry.representativeRequest
+        let menu = UIMenu(title: request.displayName, children: NetworkSharing.requestActions(request))
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+
     private func makeDataSource() -> UICollectionViewDiffableDataSource<NetworkListSnapshotSection, NetworkListEntry.ID> {
         let listCellRegistration = UICollectionView.CellRegistration<NetworkListCell, NetworkListEntry.ID> { [weak self] cell, _, id in
             guard let entry = self?.model.entry(for: id) else {
@@ -885,11 +914,16 @@ package final class NetworkListViewController: UICollectionViewController, UISea
         }
     }
 
-    override package func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard let entryID = dataSource.itemIdentifier(for: indexPath),
+    private func visibleEntry(at indexPath: IndexPath) -> NetworkListEntry? {
+        guard let id = dataSource.itemIdentifier(for: indexPath),
               let cell = collectionView.cellForItem(at: indexPath) as? NetworkListCell,
               let entry = cell.boundEntry,
-              entry.id == entryID else {
+              entry === model.entry(for: id) else { return nil }
+        return entry
+    }
+
+    override package func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard let entry = visibleEntry(at: indexPath) else {
             renderSelectedEntryID(model.selectedEntryID)
             return
         }

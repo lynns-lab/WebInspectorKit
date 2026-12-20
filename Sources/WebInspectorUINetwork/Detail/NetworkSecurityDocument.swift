@@ -8,6 +8,7 @@ enum NetworkSecuritySectionID: CaseIterable, Hashable {
     case status
     case connection
     case certificate
+    case policies
 }
 
 enum NetworkSecurityListKind: Hashable {
@@ -34,6 +35,12 @@ struct NetworkSecurityItemID: Hashable {
     enum Kind: Hashable {
         case status
         case scheme
+        case host
+        case networkProtocol
+        case address
+        case connectionID
+        case proxy
+        case policy(String)
         case reason
         case securityMetadata
         case connectionMetadata
@@ -74,10 +81,44 @@ struct NetworkSecurityDocumentBuilder {
 
     let summary: NetworkSecuritySummary
     let epoch: NetworkSecurityRequestEpoch
-    let expandedLists: Set<NetworkSecurityListKind>
+    private var host: String?
+    private var networkProtocol: String?
+    private var remoteAddress: String?
+    private var connectionIdentifier: String?
+    private var isProxyConnection: Bool?
+    private var policies: [String: String] = [:]
 
-    func makeDocument() -> NetworkSecurityDocument {
+    init(summary: NetworkSecuritySummary, epoch: NetworkSecurityRequestEpoch) {
+        self.summary = summary
+        self.epoch = epoch
+    }
+
+    init(request: NetworkRequest) {
+        self.init(summary: request.securitySummary, epoch: NetworkSecurityRequestEpoch(request: request))
+        host = URLComponents(string: request.responseURL ?? request.url)?.host
+        networkProtocol = request.metrics?.networkProtocol
+        remoteAddress = request.metrics?.remoteAddress
+        connectionIdentifier = request.metrics?.connectionIdentifier
+        isProxyConnection = request.metrics?.isProxyConnection
+        policies = request.responseHeaders.filter { name, _ in
+            switch name.lowercased() {
+            case "strict-transport-security", "content-security-policy", "content-security-policy-report-only",
+                 "referrer-policy", "permissions-policy", "x-content-type-options", "x-frame-options",
+                 "cross-origin-embedder-policy", "cross-origin-opener-policy", "cross-origin-resource-policy":
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    func makeDocument(expandedLists: Set<NetworkSecurityListKind>) -> NetworkSecurityDocument {
         var builder = Builder(epoch: epoch)
+        if let host, !host.isEmpty {
+            builder.append(section: .status, kind: .host,
+                           label: localized("network.connection.host", defaultValue: "Host"),
+                           display: reportedScalar(host))
+        }
         switch summary {
         case .plaintextScheme(let scheme):
             builder.appendScheme(plaintextSchemeText(scheme))
@@ -112,7 +153,7 @@ struct NetworkSecurityDocumentBuilder {
                     label: securityMetadataLabel,
                     value: reportedText
                 )
-                appendReportedSecurity(security, to: &builder)
+                appendReportedSecurity(security, expandedLists: expandedLists, to: &builder)
             }
         case let .unavailable(scheme, reason):
             builder.appendScheme(encryptedSchemeText(scheme))
@@ -139,11 +180,40 @@ struct NetworkSecurityDocumentBuilder {
                 value: notClassifiedText
             )
         }
+        if let networkProtocol, !networkProtocol.isEmpty {
+            builder.append(section: .connection, kind: .networkProtocol,
+                           label: localized("network.connection.protocol", defaultValue: "Network Protocol"),
+                           display: reportedScalar(networkProtocol))
+        }
+        if let remoteAddress, !remoteAddress.isEmpty {
+            builder.append(section: .connection, kind: .address,
+                           label: localized("network.headers.summary.address", defaultValue: "Address"),
+                           display: reportedScalar(remoteAddress))
+        }
+        if let connectionIdentifier, !connectionIdentifier.isEmpty {
+            builder.append(section: .connection, kind: .connectionID,
+                           label: localized("network.connection.identifier", defaultValue: "Connection ID"),
+                           display: reportedScalar(connectionIdentifier))
+        }
+        if let isProxyConnection {
+            builder.append(
+                section: .connection,
+                kind: .proxy,
+                label: localized("network.connection.proxy", defaultValue: "Proxy Connection"),
+                value: isProxyConnection
+                    ? localized("network.cookies.value.yes", defaultValue: "Yes")
+                    : localized("network.cookies.value.no", defaultValue: "No")
+            )
+        }
+        for (name, value) in policies.sorted(by: { $0.key < $1.key }) {
+            builder.append(section: .policies, kind: .policy(name), label: name, display: reportedScalar(value))
+        }
         return builder.document
     }
 
     private func appendReportedSecurity(
         _ security: Network.Security,
+        expandedLists: Set<NetworkSecurityListKind>,
         to builder: inout Builder
     ) {
         if let connection = security.connection {
@@ -198,11 +268,13 @@ struct NetworkSecurityDocumentBuilder {
         append(
             certificate.dnsNames,
             kind: .dnsNames,
+            isExpanded: expandedLists.contains(.dnsNames),
             to: &builder
         )
         append(
             certificate.ipAddresses,
             kind: .ipAddresses,
+            isExpanded: expandedLists.contains(.ipAddresses),
             to: &builder
         )
     }
@@ -210,6 +282,7 @@ struct NetworkSecurityDocumentBuilder {
     private func append(
         _ values: [String]?,
         kind: NetworkSecurityListKind,
+        isExpanded: Bool,
         to builder: inout Builder
     ) {
         guard let values else {
@@ -235,7 +308,6 @@ struct NetworkSecurityDocumentBuilder {
             return
         }
 
-        let isExpanded = expandedLists.contains(kind)
         let visibleValues = isExpanded
             ? values
             : Array(values.prefix(Self.collapsedValueLimit))

@@ -7,6 +7,7 @@ import Testing
 import WebInspectorProxyKit
 import WebInspectorProxyKitTesting
 import UIKit
+import UniformTypeIdentifiers
 @testable import WebInspectorKit
 @testable import WebInspectorUINetwork
 @testable import WebInspectorUIBase
@@ -71,6 +72,16 @@ struct NetworkDetailMediaPreviewTests: NetworkDetailTestSupport {
                     .syntaxViewForTesting.text.contains(#""error" : "not found""#)
         })
         #expect(model.selectedEntryRequests.map(\.id) == [successfulRequest.id, errorRequest.id])
+    }
+
+    @Test
+    func sharedMediaUsesThePreviewTypeAndFallsBackToTheURL() {
+        let support = NetworkDisplay.MediaPreviewSupport.self
+        #expect(support.exportType(mimeType: "image/png", url: "https://example.test/file") == .png)
+        #expect(support.exportType(mimeType: "image/apng", url: nil) == .png)
+        #expect(support.exportType(mimeType: "image/pjpeg", url: nil) == .jpeg)
+        #expect(support.exportType(mimeType: "image/unknown", url: "https://example.test/file.png") == .png)
+        #expect(support.exportType(mimeType: nil, url: "https://example.test/clip.mp4").preferredFilenameExtension == "mp4")
     }
 
     @Test
@@ -352,6 +363,7 @@ struct NetworkDetailMediaPreviewTests: NetworkDetailTestSupport {
         }
 
         #expect(didShowPlaylistText)
+        #expect(viewController.detailText == playlist)
         guard case .loaded = request.responseBody.phase else {
             Issue.record("Unsafe HLS should fetch its response body for syntax display")
             return
@@ -686,6 +698,8 @@ struct NetworkDetailMediaPreviewTests: NetworkDetailTestSupport {
             viewController.bodyViewControllerForTesting.mediaPlayerURLForTesting?.pathExtension == "mp4"
         }
         #expect(didRenderMediaPreview)
+        #expect(viewController.detailText == nil)
+        #expect((viewController.detailActions().first as? UIAction)?.title == NetworkSharing.shareTitle)
         let temporaryFileURL = try #require(viewController.bodyViewControllerForTesting.mediaPlayerURLForTesting)
         #expect(playerFactory.players.count == 1)
         #expect(FileManager.default.fileExists(atPath: temporaryFileURL.path))

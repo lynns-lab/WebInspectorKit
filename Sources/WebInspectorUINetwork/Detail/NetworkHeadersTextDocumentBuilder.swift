@@ -129,6 +129,7 @@ struct NetworkHeadersTextDocumentBuilder {
         if let responseSection = responseSection(for: request) {
             sections.append(responseSection)
         }
+        sections.append(metricsSection(for: request))
         if let queryParameters = context.queryParameters {
             sections.append(
                 parameterSection(
@@ -148,6 +149,42 @@ struct NetworkHeadersTextDocumentBuilder {
                 ))
         }
         return sections
+    }
+
+    private func metricsSection(for request: NetworkRequest) -> Section {
+        let summary = NetworkTransferSummary(request: request)
+        var rows: [Row] = []
+        func append(_ label: String.LocalizationValue, _ value: String?) {
+            guard let value else { return }
+            rows.append(Row(
+                key: String(localized: label, bundle: WebInspectorUILocalization.bundle),
+                value: value,
+                style: .summary
+            ))
+        }
+        func duration(_ value: Double?) -> String? {
+            value.map { $0.formatted(.number.precision(.fractionLength(0...2))) + " ms" }
+        }
+        func size(_ value: Int?) -> String? {
+            value.map { $0.formatted() + " B" }
+        }
+        append("network.metrics.priority", summary.priority)
+        append("network.metrics.duration", duration(summary.durationMilliseconds))
+        append("DNS", duration(summary.dnsMilliseconds))
+        append("network.security.section.connection", duration(summary.connectionMilliseconds))
+        append("network.security.field.tls", duration(summary.tlsMilliseconds))
+        append("network.metrics.wait", duration(summary.responseMilliseconds))
+        append("network.metrics.receive", duration(summary.downloadMilliseconds))
+        append("network.metrics.request_headers", size(summary.requestHeaderBytes))
+        append("network.metrics.request_body", size(summary.requestBodyBytes))
+        append("network.metrics.response_headers", size(summary.responseHeaderBytes))
+        append("network.metrics.response_body", size(summary.responseBodyBytes))
+        append("network.metrics.decoded", size(summary.decodedBodyBytes))
+        return Section(
+            title: String(localized: "network.metrics.title", bundle: WebInspectorUILocalization.bundle),
+            rows: rows,
+            ruleKind: .system
+        )
     }
 
     private func summarySection(

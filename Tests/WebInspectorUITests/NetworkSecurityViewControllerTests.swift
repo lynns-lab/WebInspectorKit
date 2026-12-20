@@ -140,7 +140,7 @@ struct NetworkSecurityViewControllerTests {
             epoch: NetworkSecurityRequestEpoch(request: request),
             in: viewController
         )
-        for section in NetworkSecuritySectionID.allCases {
+        for section in viewController.snapshotForTesting.sectionIdentifiers {
             let header = try #require(viewController.sectionHeaderForTesting(section))
             #expect(header.isAccessibilityElement)
             #expect(
@@ -456,7 +456,7 @@ struct NetworkSecurityViewControllerTests {
         in viewController: NetworkSecurityViewController
     ) async {
         await withCheckedContinuation { continuation in
-            viewController.render(summary, epoch: epoch) {
+            viewController.render(NetworkSecurityDocumentBuilder(summary: summary, epoch: epoch)) {
                 continuation.resume()
             }
         }

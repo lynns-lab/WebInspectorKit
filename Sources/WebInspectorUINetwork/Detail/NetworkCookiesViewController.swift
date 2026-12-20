@@ -117,6 +117,40 @@ package final class NetworkCookiesViewController: UICollectionViewController {
         applySnapshot(rows: emptyRows(), animatingDifferences: false)
     }
 
+    override package func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let indexPath = indexPaths.first,
+              let id = dataSource.itemIdentifier(for: indexPath),
+              case let .cookie(cookie) = rowContents[id] else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            UIMenu(title: NetworkSharing.copyTitle, children: cookie.fields.map { field in
+                let action = NetworkSharing.copyAction(field.value, title: field.label)
+                action.subtitle = field.value
+                return action
+            })
+        }
+    }
+
+    var exportText: String {
+        let snapshot = dataSource.snapshot()
+        return snapshot.sectionIdentifiers.map { section in
+            let rows = snapshot.itemIdentifiers(inSection: section).compactMap { id -> String? in
+                switch rowContents[id] {
+                case .cookie(let cookie):
+                    cookie.fields.map { "\($0.label): \($0.value)" }.joined(separator: "\n")
+                case .message(let message):
+                    [message.title, message.detail].compactMap(\.self).joined(separator: "\n")
+                case nil:
+                    nil
+                }
+            }
+            return ([Self.title(for: section)] + rows).joined(separator: "\n\n")
+        }.joined(separator: "\n\n")
+    }
+
     package func render(
         _ sections: NetworkCookieSections,
         requestEpoch: RequestEpoch,
