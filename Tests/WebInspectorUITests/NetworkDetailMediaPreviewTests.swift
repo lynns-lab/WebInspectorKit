@@ -71,7 +71,24 @@ struct NetworkDetailMediaPreviewTests: NetworkDetailTestSupport {
                 && viewController.bodyViewControllerForTesting
                     .syntaxViewForTesting.text.contains(#""error" : "not found""#)
         })
+        #expect(viewController.detailText == viewController.bodyViewControllerForTesting.syntaxViewForTesting.text)
         #expect(model.selectedEntryRequests.map(\.id) == [successfulRequest.id, errorRequest.id])
+    }
+
+    @Test
+    func binaryPostDataExportsTheStringReportedByWebKit() {
+        let request = Network.Request(
+            id: .init("upload"), url: "https://example.test/upload", method: "POST",
+            headers: ["Content-Type": "image/png"], postData: "\u{89}PNG"
+        )
+        let controller = NetworkBodyViewController()
+        guard let body = NetworkBody.makeRequestBody(for: request) else {
+            Issue.record("Expected a request body")
+            return
+        }
+        controller.setSurface(.body(body, metadata: nil))
+        #expect(controller.exportText == request.postData)
+        #expect(controller.exportMedia == nil)
     }
 
     @Test

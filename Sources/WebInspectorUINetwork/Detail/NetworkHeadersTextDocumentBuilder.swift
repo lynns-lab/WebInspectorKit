@@ -154,10 +154,10 @@ struct NetworkHeadersTextDocumentBuilder {
     private func metricsSection(for request: NetworkRequest) -> Section {
         let summary = NetworkTransferSummary(request: request)
         var rows: [Row] = []
-        func append(_ label: String.LocalizationValue, _ value: String?) {
+        func append(_ label: StaticString, _ defaultValue: String.LocalizationValue, _ value: String?) {
             guard let value else { return }
             rows.append(Row(
-                key: String(localized: label, bundle: WebInspectorUILocalization.bundle),
+                key: String(localized: label, defaultValue: defaultValue, bundle: WebInspectorUILocalization.bundle),
                 value: value,
                 style: .summary
             ))
@@ -168,20 +168,20 @@ struct NetworkHeadersTextDocumentBuilder {
         func size(_ value: Int?) -> String? {
             value.map { $0.formatted() + " B" }
         }
-        append("network.metrics.priority", summary.priority)
-        append("network.metrics.duration", duration(summary.durationMilliseconds))
-        append("DNS", duration(summary.dnsMilliseconds))
-        append("network.security.section.connection", duration(summary.connectionMilliseconds))
-        append("network.security.field.tls", duration(summary.tlsMilliseconds))
-        append("network.metrics.wait", duration(summary.responseMilliseconds))
-        append("network.metrics.receive", duration(summary.downloadMilliseconds))
-        append("network.metrics.request_headers", size(summary.requestHeaderBytes))
-        append("network.metrics.request_body", size(summary.requestBodyBytes))
-        append("network.metrics.response_headers", size(summary.responseHeaderBytes))
-        append("network.metrics.response_body", size(summary.responseBodyBytes))
-        append("network.metrics.decoded", size(summary.decodedBodyBytes))
+        append("network.metrics.priority", "Priority", summary.priority)
+        append("network.metrics.duration", "Duration", duration(summary.durationMilliseconds))
+        append("DNS", "DNS", duration(summary.dnsMilliseconds))
+        append("network.security.section.connection", "Connection", duration(summary.connectionMilliseconds))
+        append("network.security.field.tls", "TLS", duration(summary.tlsMilliseconds))
+        append("network.metrics.wait", "Time to Response", duration(summary.responseMilliseconds))
+        append("network.metrics.receive", "Download Time", duration(summary.downloadMilliseconds))
+        append("network.metrics.request_headers", "Request Headers", size(summary.requestHeaderBytes))
+        append("network.metrics.request_body", "Request Body", size(summary.requestBodyBytes))
+        append("network.metrics.response_headers", "Response Headers", size(summary.responseHeaderBytes))
+        append("network.metrics.response_body", "Response Body", size(summary.responseBodyBytes))
+        append("network.metrics.decoded", "Decoded Body", size(summary.decodedBodyBytes))
         return Section(
-            title: String(localized: "network.metrics.title", bundle: WebInspectorUILocalization.bundle),
+            title: String(localized: "network.metrics.title", defaultValue: "Timing and Sizes", bundle: WebInspectorUILocalization.bundle),
             rows: rows,
             ruleKind: .system
         )

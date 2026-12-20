@@ -9,7 +9,7 @@ package struct NetworkListOverflowMenuView: View {
 
     package var body: some View {
         Button(action: shareSummary) {
-            Label(String(localized: "network.action.export", bundle: WebInspectorUILocalization.bundle), systemImage: "square.and.arrow.up")
+            Label(String(localized: "network.action.export", defaultValue: "Share Filtered Summary (JSON)…", bundle: WebInspectorUILocalization.bundle), systemImage: "square.and.arrow.up")
         }
         .disabled(!model.hasClearableRequests)
 

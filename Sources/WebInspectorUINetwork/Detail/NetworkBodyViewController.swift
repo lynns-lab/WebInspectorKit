@@ -8,6 +8,7 @@ import Observation
 import ObservationBridge
 import SyntaxEditorUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class NetworkBodyViewController: UIViewController {
@@ -63,15 +64,25 @@ final class NetworkBodyViewController: UIViewController {
     }()
     private var bodyObservation: PortableObservationTracking.Token?
     private weak var scrollEdgeSink: NetworkDetailScrollEdgeController?
-    var displayedSurface: NetworkBodySurface { surface }
 
     var exportText: String? {
-        guard case .syntax = previewRenderState.surface,
-              let body = surface.body, case .loaded = body.phase else { return nil }
-        if surface.metadata?.sourcePolicy == .syntax {
-            return syntaxSource(for: body)
+        guard let body = surface.body, case .loaded = body.phase else { return nil }
+        if case .syntax = previewRenderState.surface {
+            if surface.metadata?.sourcePolicy == .syntax { return syntaxSource(for: body) }
+            if body.textRepresentation != nil { return syntaxModel.text }
         }
-        return body.textRepresentation
+        // WebKit flattens postData to a string and can omit file parts.
+        // Preserve the reported string without claiming to reproduce the upload.
+        if body.role == .request, !body.isBase64Encoded { return body.full }
+        return nil
+    }
+
+    var exportMedia: (raw: String, isBase64Encoded: Bool, type: UTType)? {
+        guard case .body(let body, let metadata) = surface,
+              case .loaded = body.phase, let raw = body.full,
+              body.role == .response || body.isBase64Encoded else { return nil }
+        let type = NetworkDisplay.MediaPreviewSupport.exportType(mimeType: metadata?.mimeType, url: metadata?.url)
+        return (raw, body.isBase64Encoded, type)
     }
 
     private var surface = NetworkBodySurface.none

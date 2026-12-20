@@ -11,7 +11,7 @@ enum NetworkSharing {
     }
 
     static var shareTitle: String {
-        String(localized: "network.action.share", bundle: WebInspectorUILocalization.bundle)
+        String(localized: "network.action.share", defaultValue: "Share…", bundle: WebInspectorUILocalization.bundle)
     }
 
     static func copyAction(_ text: String, title: String = copyTitle) -> UIAction {
@@ -36,18 +36,18 @@ enum NetworkSharing {
     static func requestActions(_ request: NetworkRequest) -> [UIAction] {
         var actions = [copyAction(
             request.url,
-            title: String(localized: "network.action.copy_url", bundle: WebInspectorUILocalization.bundle)
+            title: String(localized: "network.action.copy_url", defaultValue: "Copy URL", bundle: WebInspectorUILocalization.bundle)
         )]
         if !request.requestHeaders.isEmpty {
             actions.append(copyAction(
                 headerText(request.requestHeaders),
-                title: String(localized: "network.action.copy_request", bundle: WebInspectorUILocalization.bundle)
+                title: String(localized: "network.action.copy_request", defaultValue: "Copy Request Headers", bundle: WebInspectorUILocalization.bundle)
             ))
         }
         if !request.responseHeaders.isEmpty {
             actions.append(copyAction(
                 headerText(request.responseHeaders),
-                title: String(localized: "network.action.copy_response", bundle: WebInspectorUILocalization.bundle)
+                title: String(localized: "network.action.copy_response", defaultValue: "Copy Response Headers", bundle: WebInspectorUILocalization.bundle)
             ))
         }
         return actions

@@ -687,7 +687,7 @@ package final class NetworkDetailViewController: UIViewController, ScrollableTab
     func detailActions() -> [UIMenuElement] {
         guard let request = observedRequest else { return [] }
         var actions: [UIMenuElement] = []
-        let copyTitle = String(localized: "network.action.copy_all", bundle: WebInspectorUILocalization.bundle)
+        let copyTitle = String(localized: "network.action.copy_all", defaultValue: "Copy All", bundle: WebInspectorUILocalization.bundle)
         if mode == .preview, !webSocketPreviewViewController.view.isHidden,
            let transcript = webSocketPreviewViewController.transcript() {
             let name = "WebSocket.txt"
@@ -701,15 +701,11 @@ package final class NetworkDetailViewController: UIViewController, ScrollableTab
             let name = "\(mode.title).txt"
             actions.append(shareAction(name: name, type: .utf8PlainText) { Data(text.utf8) })
             actions.append(NetworkSharing.copyAction(text, title: copyTitle))
-        } else if mode == .preview,
-                  case .body(let body, let metadata) = bodyViewController.displayedSurface,
-                  case .loaded = body.phase, let raw = body.full {
-            let isBase64Encoded = body.isBase64Encoded
-            let type = NetworkDisplay.MediaPreviewSupport.exportType(mimeType: metadata?.mimeType, url: metadata?.url)
-            let name = "Preview." + (type.preferredFilenameExtension ?? "bin")
-            actions.append(shareAction(name: name, type: type) {
-                guard isBase64Encoded else { return Data(raw.utf8) }
-                guard let data = Data(base64Encoded: raw) else { throw CocoaError(.fileReadCorruptFile) }
+        } else if mode == .preview, let media = bodyViewController.exportMedia {
+            let name = "Preview." + (media.type.preferredFilenameExtension ?? "bin")
+            actions.append(shareAction(name: name, type: media.type) {
+                guard media.isBase64Encoded else { return Data(media.raw.utf8) }
+                guard let data = Data(base64Encoded: media.raw) else { throw CocoaError(.fileReadCorruptFile) }
                 return data
             })
         }
