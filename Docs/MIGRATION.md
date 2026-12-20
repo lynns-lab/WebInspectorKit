@@ -2,7 +2,7 @@
 
 This guide covers the source changes since v0.9.7. For earlier releases, read
 the guide at the
-[v0.9.7 tag](https://github.com/lynnswap/WebInspectorKit/blob/v0.9.7/Docs/MIGRATION.md).
+[v0.9.7 tag](https://github.com/lynns-lab/WebInspectorKit/blob/v0.9.7/Docs/MIGRATION.md).
 
 ## The built-in UI
 

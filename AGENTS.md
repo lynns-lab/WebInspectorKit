@@ -2,7 +2,7 @@
 
 ## Releases
 
-- Follow [RELEASING.md](RELEASING.md). `Scripts/release.py start` creates the approved
+- `Scripts/release.py start` creates the approved
   tag and draft, then starts the workflow that validates and publishes it.
 
 ## Testing

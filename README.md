@@ -19,11 +19,9 @@ UIKit Web Inspector for `WKWebView`.
 - iOS 18.4+
 - macOS 15.4+ on Apple silicon for the non-UI products
 
-## Platform Notes
+## Installation
 
-- The current implementation targets UIKit on iOS.
-- AppKit support is planned to be rebuilt separately.
-- While an inspector is attached, `WKWebView.navigationDelegate` returns a WebInspectorKit object that forwards the callbacks to your delegate. Set the delegate as usual, and keep your own reference to it instead of reading it back from the web view. Private delegate callbacks are forwarded too, except those that take a completion handler.
+Add [WebInspectorKit](https://github.com/lynns-lab/WebInspectorKit) as a Swift package dependency in Xcode. For the built-in iOS inspector, link the `WebInspectorKit` product to your app target.
 
 ## Products
 
@@ -85,6 +83,8 @@ Web Inspector's resource-tree snapshot; it does not recover every past request.
 If the snapshot fails, `inspector.network.resourceTreeError` reports
 the failure while live Network recording continues.
 
+While an inspector is attached, `WKWebView.navigationDelegate` returns a WebInspectorKit object that forwards callbacks to your delegate. Set the delegate as usual and keep your own reference to it. WebInspectorKit also forwards private delegate callbacks except those that take a completion handler.
+
 ## Tabs
 
 By default, the inspector shows DOM, Network, and Console. Pass an explicit list
@@ -141,7 +141,7 @@ try await inspector.runtime.evaluate("document.title")
 `WebKitRuntime` is a separate product for native WebKit integrations. It provides
 asynchronous C++/linker symbol lookup, image and section validation, shared
 successful lookup caching, and scoped access to a `WKWebView`'s native page.
-Symbol resolution, typed C++ and Objective-C++ invocation, bounded memory reads, and pointer discovery use [ABIBridge](https://github.com/lynnswap/ABIBridge). WebKit-specific layouts, page-wrapper access, and Inspector protocol adapters remain in WebInspectorKit. It has no Inspector session or UI dependency. Objective-C++ consumers use `WebKitRuntimeObjC.h` from the same product for native page access.
+Symbol resolution, typed C++ and Objective-C++ invocation, bounded memory reads, and pointer discovery use [ABIBridge](https://github.com/lynns-lab/ABIBridge). WebKit-specific layouts, page-wrapper access, and Inspector protocol adapters remain in WebInspectorKit. It has no Inspector session or UI dependency. Objective-C++ consumers use `WebKitRuntimeObjC.h` from the same product for native page access.
 
 ```swift
 import WebKitRuntime
@@ -162,35 +162,8 @@ read contracts.
 
 ## Documentation
 
-The DocC workflow publishes [package documentation](https://lynns-lab.github.io/WebInspectorKit/documentation/)
-to GitHub Pages.
-
-| Document | Purpose |
-| --- | --- |
-| [Migration Guide](Docs/MIGRATION.md) | Source changes since the last release, for app code. |
-| [WebInspectorKit UIKit implementation](Sources/WebInspectorKit/README.md) | UIKit inspector implementation notes and UI/DataKit ownership boundaries. |
-| [WebKit Version Mapping](Docs/WebKitVersionMapping.md) | Local notes for mapping iOS WebKit framework versions to public WebKit source refs. |
-| [Inspector Integration Fixture](Tools/InspectorFixture/README.md) | Manual verification with Monocly and fixture regression tests. |
-
-## Project Structure
-
-```text
-Sources/
-  WebInspectorKit/             Public built-in inspector product.
-  WebInspectorDataKit/         Observable inspector model product.
-  WebInspectorDataKitTesting/  Deterministic DataKit consumer test helpers.
-  WebInspectorProxyKit/        Typed protocol proxy product.
-  WebInspectorProxyKitTesting/ Controllable proxy test runtime and fixtures.
-  WebInspectorUI*/             Shared UIKit resources and DOM, Network, and Console panels.
-  WebInspectorNativeBridge*/   Internal Swift/Objective-C++ bridge targets.
-  WebKitRuntime*/              Shared native runtime product targets.
-Tests/
-  WebInspectorNativeBridgeTests/   Native bridge and runtime tests.
-  WebInspectorNativeSymbolFixtures/ Native symbol fixtures.
-Docs/
-  MIGRATION.md                 Source changes since the last release.
-  WebKitVersionMapping.md      WebKit runtime/source mapping notes.
-```
+- [API documentation](https://lynns-lab.github.io/WebInspectorKit/documentation/)
+- [Migrating from v0.9.7](Docs/MIGRATION.md)
 
 ## License
 
