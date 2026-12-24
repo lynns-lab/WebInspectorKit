@@ -57,11 +57,11 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/lynnswap/SyntaxEditorUI.git",
-            exact: "0.20.1"
+            exact: "0.21.0"
         ),
         .package(
             url: "https://github.com/lynnswap/ABIBridge.git",
-            .upToNextMinor(from: "0.21.0")
+            "0.21.0"..<"0.23.0"
         ),
         .package(
             url: "https://github.com/swiftlang/swift-docc-plugin",
