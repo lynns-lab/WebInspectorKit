@@ -65,11 +65,6 @@ def simctl(*arguments):
     return subprocess.check_output(["xcrun", "simctl", *arguments], text=True, timeout=60)
 
 
-def create_device(runtime):
-    device_type = phone_device_types(runtime)[0]
-    return simctl("create", "WebInspectorKit CI", device_type, runtime["identifier"]).strip()
-
-
 def reusable_device(runtime, devices):
     phone_types = phone_device_types(runtime)
     return next((device["udid"] for device in devices.get(runtime["identifier"], [])
@@ -78,11 +73,19 @@ def reusable_device(runtime, devices):
 
 
 def select_device(runtime, reuse_simulators):
-    if reuse_simulators:
+    templates = os.environ.get("XCODE_RUNNER_SIMULATOR_TEMPLATES")
+    if reuse_simulators and not templates:
         devices = json.loads(simctl("list", "devices", "available", "--json"))["devices"]
         if udid := reusable_device(runtime, devices):
             return udid, False
-    return create_device(runtime), True
+    arguments = ("WebInspectorKit CI", phone_device_types(runtime)[0], runtime["identifier"])
+    if templates:
+        udid = subprocess.check_output(
+            ["/Applications/XcodeHomeRunner.app/Contents/Helpers/xcode-runner", "pool", "create-simulator", *arguments],
+            text=True, timeout=60)
+    else:
+        udid = simctl("create", *arguments)
+    return udid.strip(), True
 
 
 def device_state(udid, runtime):
@@ -215,7 +218,7 @@ def main():
                         help="Test only this platform's build products")
     parser.add_argument("--ios-major", help="Test only this installed iOS major version")
     parser.add_argument("--reuse-simulators", action="store_true",
-                        help="Borrow available shutdown iPhones instead of creating fresh devices")
+                        help="Borrow available shutdown iPhones on runners without clean Simulator templates")
     parser.add_argument("--cleanup-simulator", action="store_true",
                         help="Clean up test simulators left by an interrupted run")
     args = parser.parse_args()

@@ -40,8 +40,9 @@ class RuntimeSelectionTests(unittest.TestCase):
                 {"identifier": "phone", "productFamily": "iPhone"},
             ],
         })
-        with patch.object(runner, "simctl", return_value="fresh-udid\n") as simctl:
-            self.assertEqual(runner.create_device(installed), "fresh-udid")
+        with patch.dict(os.environ, XCODE_RUNNER_SIMULATOR_TEMPLATES=""), \
+                patch.object(runner, "simctl", return_value="fresh-udid\n") as simctl:
+            self.assertEqual(runner.select_device(installed, reuse_simulators=False), ("fresh-udid", True))
         self.assertEqual(simctl.call_args_list[-1].args,
                          ("create", "WebInspectorKit CI", "phone", installed["identifier"]))
 
@@ -142,7 +143,8 @@ class RuntimeExecutionTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(contextlib.redirect_stdout(self.output))
-        stack.enter_context(patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary)))
+        stack.enter_context(patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary),
+                                      XCODE_RUNNER_SIMULATOR_TEMPLATES=""))
         stack.enter_context(patch.object(runner, "simctl", side_effect=["first-device", "second-device"]))
 
     def use_single_runtime(self):
@@ -248,6 +250,22 @@ class RuntimeExecutionTests(unittest.TestCase):
         simctl.assert_not_called()
         execute.assert_called_once_with([], "27.0", self.root, "native",
                                         platform="macOS", reuse_simulators=True)
+
+    def test_clean_templates_take_precedence_over_reusing_shutdown_devices(self):
+        installed = self.use_single_runtime()
+        borrowed = {"udid": "borrowed", "state": "Shutdown", "isAvailable": True,
+                    "deviceTypeIdentifier": "phone"}
+        devices = json.dumps({"devices": {installed["identifier"]: [borrowed]}})
+        with patch.dict(os.environ, XCODE_RUNNER_SIMULATOR_TEMPLATES="/templates"), \
+                patch.object(runner, "simctl", return_value=devices), \
+                patch.object(runner.subprocess, "check_output", return_value="owned\n") as create:
+            self.assertEqual(self.execute("workspace", platform="iOS", reuse_simulators=True), 0)
+        create.assert_called_once_with(
+            ["/Applications/XcodeHomeRunner.app/Contents/Helpers/xcode-runner", "pool", "create-simulator",
+             "WebInspectorKit CI", "phone", installed["identifier"]], text=True, timeout=60)
+        commands = [command for command, _ in self.commands]
+        self.assertIn(["xcrun", "simctl", "delete", "owned"], commands)
+        self.assertIn("platform=iOS Simulator,id=owned", next(cmd for cmd in commands if "xcodebuild" in cmd))
 
     def test_reused_device_is_shut_down_without_being_deleted(self):
         device = {"udid": "borrowed", "state": "Shutdown", "isAvailable": True,
