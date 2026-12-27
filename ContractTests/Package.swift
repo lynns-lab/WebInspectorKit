@@ -15,7 +15,7 @@ let package = Package(
         .macOS("15.4"),
     ],
     dependencies: [
-        .package(path: ".."),
+        .package(name: "WebInspectorKit", path: ".."),
         .package(url: "https://github.com/lynnswap/WebKitTestWorkarounds.git", exact: "0.4.0"),
     ],
     targets: [
