@@ -1,13 +1,13 @@
 {
-  "originHash" : "066c84cc102cec53672fc3bf9d6695cc408bf4e593669250e544a9e6d3accaec",
+  "originHash" : "76c21d302b66e7e5488bc4f97166fc507ba23cbc258d4f2e0cbc14132094ef3d",
   "pins" : [
     {
       "identity" : "abibridge",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/lynnswap/ABIBridge.git",
       "state" : {
-        "revision" : "60acb0c649a2b9c01f0dc9ecf9459daee65ef4a0",
-        "version" : "0.22.0"
+        "revision" : "99ab40907b8bcb7d5e340c0433041cb27cf135bb",
+        "version" : "0.23.0"
       }
     },
     {
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/lynnswap/ObservationBridge.git",
       "state" : {
-        "revision" : "533614e3a689f6fab4fcd50584e5c51bc9bea5d8",
-        "version" : "0.17.2"
+        "revision" : "6a5fe33ab272e917f24ffceab08950395a837675",
+        "version" : "0.17.3"
       }
     },
     {
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/lynnswap/ScrollableTabBar.git",
       "state" : {
-        "revision" : "1f3b88f11c3ed3880f77333f8dca93f2330cbffd",
-        "version" : "0.4.1"
+        "revision" : "6525241b2064eaf7cacf86c33adaaffd687127f6",
+        "version" : "0.4.2"
       }
     },
     {
@@ -114,8 +114,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/lynnswap/SyntaxEditorUI.git",
       "state" : {
-        "revision" : "567ed9b28e60a08bb03343650b362d196a39db39",
-        "version" : "0.21.0"
+        "revision" : "f42f4de15c9130162f72d2cf64475dcd39a47ed7",
+        "version" : "0.21.1"
       }
     },
     {
@@ -213,8 +213,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/lynnswap/UIHostingMenu.git",
       "state" : {
-        "revision" : "d6b37805a8e1b3061b573a195412a4392a8913d0",
-        "version" : "0.6.1"
+        "revision" : "4e3da5fba488cb34c2a679e95157d68a963e2d3a",
+        "version" : "0.6.2"
       }
     },
     {
