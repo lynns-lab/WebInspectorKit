@@ -691,9 +691,15 @@ func staleRuntimeObjectThrowsWithoutFailingContext() async throws {
     #expect(context.state == .attached)
 }
 
+enum EvaluationInterruption: CaseIterable, Sendable {
+    case cancellation
+    case contextDestruction
+    case subscriptionRestart
+}
+
 @MainActor
-@Test
-func lateEvaluateReplyDoesNotRegisterObjectAfterContextDestruction() async throws {
+@Test(arguments: EvaluationInterruption.allCases)
+func lateEvaluateReplyReleasesItsObject(after interruption: EvaluationInterruption) async throws {
     let runtime = try await WebInspectorProxyTestRuntime.start()
     let (target, context) = try await startContext(runtime: runtime)
     let contextID = Runtime.ExecutionContext.ID("late-evaluate-context")
@@ -725,26 +731,44 @@ func lateEvaluateReplyDoesNotRegisterObjectAfterContextDestruction() async throw
     )
     await runtime.backend.enqueue((), for: "Runtime", method: "releaseObject")
 
-    var evaluationError: WebInspectorProxyError?
-    let evaluationTask = Task { @MainActor in
-        do {
-            _ = try await context.runtime.evaluate("window", in: runtimeContext)
-        } catch {
-            evaluationError = error as? WebInspectorProxyError
-        }
+    let releaseGate = WebInspectorTestGate()
+    await runtime.backend.hold(domain: "Runtime", method: "releaseObject", gate: releaseGate)
+    defer { Task { await releaseGate.open() } }
+    let completion = ResponseBodyFetchCompletionProbe()
+    let evaluationTask = Task {
+        defer { completion.finish() }
+        _ = try await context.runtime.evaluate("window", in: runtimeContext)
     }
     _ = await runtime.backend.waitForRecordedCommands(domain: "Runtime", method: "evaluate", count: 1)
 
-    await runtime.backend.emit(.executionContextDestroyed(contextID), target: target)
-    try await waitUntil(in: context) { context.runtime.executionContexts.isEmpty }
+    switch interruption {
+    case .cancellation:
+        evaluationTask.cancel()
+    case .contextDestruction:
+        await runtime.backend.emit(.executionContextDestroyed(contextID), target: target)
+        try await waitUntil(in: context) { context.runtime.executionContexts.isEmpty }
+    case .subscriptionRestart:
+        await enqueueDomainDisableReplies(on: runtime.backend)
+        await enqueueStartupReplies(on: runtime.backend)
+        context.start()
+        try await waitUntil(in: context) { context.state == .attached }
+    }
     await evaluationGate.open()
 
-    await evaluationTask.value
-    #expect(evaluationError == .disconnected("Runtime command result is no longer current."))
-    let commands = await runtime.backend.recordedCommands()
-    let releaseCommand = try #require(commands.last {
-        $0.domain == "Runtime" && $0.method == "releaseObject"
-    })
+    let releases = try await runtime.backend.waitForRecordedCommandsForTesting(
+        domain: "Runtime", method: "releaseObject", count: 1
+    )
+    try await waitUntil { completion.isFinished }
+    guard case let .failure(error) = await evaluationTask.result else {
+        Issue.record("The late evaluation returned a registered object.")
+        return
+    }
+    if interruption == .cancellation {
+        #expect(error is CancellationError)
+    } else {
+        #expect(error as? WebInspectorProxyError == .disconnected("Runtime command result is no longer current."))
+    }
+    let releaseCommand = try #require(releases.first)
     let releasePayload = try #require(
         releaseCommand.payload.cast(as: Runtime.ReleaseObjectPayload.self)
     )
@@ -804,9 +828,10 @@ func evaluateRejectsAndReleasesReplyObjectScopedToDifferentTarget() async throws
             $0.domain == "Runtime" && $0.method == "evaluate"
         }?.targetID == frameTargetID
     )
-    let releaseCommand = try #require(commands.first {
-        $0.domain == "Runtime" && $0.method == "releaseObject"
-    })
+    let releases = try await runtime.backend.waitForRecordedCommandsForTesting(
+        domain: "Runtime", method: "releaseObject", count: 1
+    )
+    let releaseCommand = try #require(releases.first)
     let releasePayload = try #require(
         releaseCommand.payload.cast(as: Runtime.ReleaseObjectPayload.self)
     )
@@ -895,9 +920,10 @@ func propertiesRejectAndReleaseReplyAccessorScopedToDifferentTarget() async thro
             $0.domain == "Runtime" && $0.method == "getProperties"
         }?.targetID == frameTargetID
     )
-    let releaseCommand = try #require(commands.first {
-        $0.domain == "Runtime" && $0.method == "releaseObject"
-    })
+    let releases = try await runtime.backend.waitForRecordedCommandsForTesting(
+        domain: "Runtime", method: "releaseObject", count: 1
+    )
+    let releaseCommand = try #require(releases.first)
     let releasePayload = try #require(
         releaseCommand.payload.cast(as: Runtime.ReleaseObjectPayload.self)
     )
@@ -1198,10 +1224,10 @@ func destroyedTargetRejectsLateCollectionEntriesReply() async throws {
 
     await entriesTask.value
     #expect(entriesError == .disconnected("Runtime command result is no longer current."))
-    let commands = await runtime.backend.recordedCommands()
-    let releaseCommand = try #require(commands.last {
-        $0.domain == "Runtime" && $0.method == "releaseObject"
-    })
+    let releases = try await runtime.backend.waitForRecordedCommandsForTesting(
+        domain: "Runtime", method: "releaseObject", count: 1
+    )
+    let releaseCommand = try #require(releases.first)
     let releasePayload = try #require(
         releaseCommand.payload.cast(as: Runtime.ReleaseObjectPayload.self)
     )
