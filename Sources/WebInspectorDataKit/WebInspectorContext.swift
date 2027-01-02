@@ -79,11 +79,6 @@ package final class WebInspectorContext {
         var bootstrapID: UInt64
     }
 
-    private struct OrderedEventWaiter {
-        var sequence: UInt64
-        var continuation: CheckedContinuation<Bool, Never>
-    }
-
     /// A `DOM.setInspectModeEnabled` command that is waiting for its reply.
     private struct ElementPickerCommand {
         /// The picker document epoch the command was sent in.
@@ -115,13 +110,6 @@ package final class WebInspectorContext {
         let nodeID: DOMNode.ID
         var phase: Phase
     }
-
-#if DEBUG
-    private struct EventPumpAppliedWaiterForTesting {
-        var minimumSequence: UInt64
-        var continuation: CheckedContinuation<Bool, Never>
-    }
-#endif
 
     /// The state of the context of one attachment.
     package enum State: Equatable, Sendable {
@@ -250,16 +238,11 @@ package final class WebInspectorContext {
     private var elementPickerDocumentEpoch: UInt64
     private var frameDocumentLoadTasks: [WebInspectorTarget.ID: Task<Void, Never>]
     private let styleEditor: CSSStyleEditor
-    private var eventPumps: [WebInspectorEventPump]
-    private var orderedEventSubscriptionGeneration: UInt64
-    private var lastOrderedEventSequence: UInt64
-    private var orderedEventWaiters: [OrderedEventWaiter]
+    private(set) var eventPump: WebInspectorEventPump?
     private var domDocumentLoad = DOMDocumentLoadState()
-#if DEBUG
-    private var eventPumpAppliedSequenceForTestingStorage: UInt64
-    private var eventPumpAppliedWaitersForTesting: [UInt64: EventPumpAppliedWaiterForTesting]
-    private var nextEventPumpAppliedWaiterIDForTesting: UInt64
-#endif
+    #if DEBUG
+    private let appliedEventsForTesting = WebInspectorEventPump.Progress()
+    #endif
     /// The target each current-page domain lease was acquired on. CSS leases
     /// are tracked per style target by the style editor.
     private var domainTrackingTargets: [WebInspectorEnabledDomain: WebInspectorTarget]
@@ -298,15 +281,6 @@ package final class WebInspectorContext {
         elementPickerDocumentEpoch = 0
         frameDocumentLoadTasks = [:]
         styleEditor = CSSStyleEditor(domainEnablement: container.domainEnablement)
-        eventPumps = []
-        orderedEventSubscriptionGeneration = 0
-        lastOrderedEventSequence = 0
-        orderedEventWaiters = []
-#if DEBUG
-        eventPumpAppliedSequenceForTestingStorage = 0
-        eventPumpAppliedWaitersForTesting = [:]
-        nextEventPumpAppliedWaiterIDForTesting = 0
-#endif
         domainTrackingTargets = [:]
         networkRecorder = NetworkEventRecorder()
         let runtimeStore = RuntimeModelStore()
@@ -361,16 +335,8 @@ package final class WebInspectorContext {
         for task in frameDocumentLoadTasks.values {
             task.cancel()
         }
-        for pump in eventPumps {
-            pump.stop()
-        }
-        for waiter in orderedEventWaiters {
-            waiter.continuation.resume(returning: false)
-        }
         #if DEBUG
-        for waiter in eventPumpAppliedWaitersForTesting.values {
-            waiter.continuation.resume(returning: false)
-        }
+        performInspectorCleanup { [appliedEventsForTesting] in appliedEventsForTesting.finish() }
         #endif
         performInspectorCleanup { [styleEditor, runtimeStore] in
             styleEditor.cancelTasks()
@@ -383,7 +349,7 @@ package final class WebInspectorContext {
         let previousStartupTask = startupTask
         let previousCurrentPageCleanupTask = currentPageCleanupTask
         previousStartupTask?.cancel()
-        stopEventPumps()
+        stopEventPump()
         currentPageRetargetTask?.cancel()
         currentPageRetargetTask = nil
         documentReloadTask?.cancel()
@@ -567,57 +533,7 @@ package final class WebInspectorContext {
     }
 
     package var eventPumpAppliedSequenceForTesting: UInt64 {
-        eventPumpAppliedSequenceForTestingStorage
-    }
-
-    package var orderedEventSubscriptionStateForTesting: (generation: UInt64, sequence: UInt64) {
-        (orderedEventSubscriptionGeneration, lastOrderedEventSequence)
-    }
-
-    package func applyOrderedEventForTesting(
-        _ event: WebInspectorProxyOrderedEvent,
-        target: WebInspectorTarget,
-        subscriptionGeneration: UInt64,
-        beforeWatermarkUpdate: (@Sendable () async -> Void)? = nil
-    ) async {
-        await applyOrderedEvent(
-            event,
-            target: target,
-            subscriptionGeneration: subscriptionGeneration,
-            beforeWatermarkUpdate: beforeWatermarkUpdate
-        )
-    }
-
-    package func handleOrderedEventStreamFailureForTesting(
-        _ error: any Error,
-        subscriptionGeneration: UInt64
-    ) {
-        handleOrderedEventStreamFailure(
-            error,
-            subscriptionGeneration: subscriptionGeneration
-        )
-    }
-
-    package func waitForOrderedEventsForTesting(
-        through sequence: UInt64,
-        registration: ReplyPromise<Void>
-    ) async -> Bool {
-        await waitForOrderedEvents(
-            through: sequence,
-            waiterRegistered: {
-                registration.fulfill(.success(()))
-            }
-        )
-    }
-
-    package func subscribeForTesting(
-        to target: WebInspectorTarget,
-        beforeValidation: @escaping @Sendable () async -> Void
-    ) async {
-        await subscribe(
-            to: target,
-            beforeValidation: beforeValidation
-        )
+        appliedEventsForTesting.sequence
     }
 
     package var requestedElementPickerEnabledForTesting: Bool? {
@@ -628,22 +544,7 @@ package final class WebInspectorContext {
         after baselineSequence: UInt64,
         count: UInt64 = 1
     ) async -> Bool {
-        let minimumSequence = baselineSequence + count
-        if eventPumpAppliedSequenceForTestingStorage >= minimumSequence {
-            return true
-        }
-
-        return await withCheckedContinuation { continuation in
-            let waiterID = nextEventPumpAppliedWaiterIDForTesting
-            nextEventPumpAppliedWaiterIDForTesting &+= 1
-            eventPumpAppliedWaitersForTesting[waiterID] = EventPumpAppliedWaiterForTesting(
-                minimumSequence: minimumSequence,
-                continuation: continuation
-            )
-            if eventPumpAppliedSequenceForTestingStorage >= minimumSequence {
-                resolveEventPumpAppliedWaiterForTesting(id: waiterID, result: true)
-            }
-        }
+        await appliedEventsForTesting.wait(through: baselineSequence + count)
     }
     #endif
 
@@ -952,18 +853,22 @@ package final class WebInspectorContext {
     ) async throws -> (result: RuntimeEvaluation, receivedSequence: UInt64) {
         let authority = target.authority
         try runtimeStore.validate(authority, pageGeneration: currentPageGeneration)
-        guard let currentPage else { throw RuntimeModelStore.staleResultError }
-        let subscription = orderedEventSubscriptionGeneration
+        guard let currentPage, let progress = eventPump?.progress else {
+            throw RuntimeModelStore.staleResultError
+        }
         let reply = try await currentPage.runtime.evaluateWithReplyBoundary(
             expression, in: target.executionContext?.id.proxyID
         )
         let result = reply.value
-        guard subscription == orderedEventSubscriptionGeneration,
-              await waitForOrderedEvents(through: reply.receivedSequence) else {
-            await releaseReturnedRuntimeObjects([result.object], authority: authority)
+        // A preceding Console event can also own the returned handle.
+        let reached = await progress.wait(through: reply.receivedSequence, onDiscardedReply: { [weak self] in
+            self?.releaseReturnedRuntimeObjects([result.object], authority: authority)
+        })
+        guard reached else {
+            try Task.checkCancellation()
             throw RuntimeModelStore.staleResultError
         }
-        try await validateRuntimeCommandResult(
+        try validateRuntimeCommandResult(
             authority,
             returned: [result.object]
         )
@@ -1034,8 +939,11 @@ package final class WebInspectorContext {
             let body: Network.Body
             switch contentLocation {
             case let .frame(frameID):
+                guard let progress = eventPump?.progress else {
+                    return .failure(NetworkBody.invalidatedResponseFetchError)
+                }
                 let reply = try await currentPage.page.resourceContent(frameID: frameID, url: request.url)
-                guard await waitForOrderedEvents(through: reply.receivedSequence) else {
+                guard await progress.wait(through: reply.receivedSequence) else {
                     return .failure(NetworkBody.invalidatedResponseFetchError)
                 }
                 body = reply.value
@@ -1098,7 +1006,7 @@ package final class WebInspectorContext {
         }
 
         let descriptors = try await currentPage.runtime.propertyDescriptors(of: proxyID, range: range)
-        try await validateRuntimeCommandResult(
+        try validateRuntimeCommandResult(
             authority,
             object: object,
             returned: descriptors.flatMap(Self.runtimeRemoteObjects)
@@ -1150,7 +1058,7 @@ package final class WebInspectorContext {
         }
 
         let entries = try await currentPage.runtime.collectionEntries(of: proxyID, range: range)
-        try await validateRuntimeCommandResult(
+        try validateRuntimeCommandResult(
             authority,
             object: object,
             returned: entries.flatMap(Self.runtimeRemoteObjects)
@@ -1176,7 +1084,7 @@ package final class WebInspectorContext {
         _ authority: RuntimeObject.Authority,
         object: RuntimeObject? = nil,
         returned objects: [Runtime.RemoteObject]
-    ) async throws {
+    ) throws {
         do {
             try runtimeStore.validate(authority, object: object, pageGeneration: currentPageGeneration)
             guard objects.allSatisfy({
@@ -1186,14 +1094,9 @@ package final class WebInspectorContext {
             }
             // WebKit allocates a distinct prototype handle for every class payload.
             // DataKit exposes the class itself and never needs the extra handle.
-            let prototypes = Set(objects.compactMap(\.classPrototypeID))
-            if !prototypes.isEmpty {
-                Task { [weak self] in
-                    await self?.releaseReturnedRuntimeIDs(prototypes, authority: authority)
-                }
-            }
+            releaseReturnedRuntimeIDs(Set(objects.compactMap(\.classPrototypeID)), authority: authority)
         } catch {
-            await releaseReturnedRuntimeObjects(
+            releaseReturnedRuntimeObjects(
                 objects,
                 authority: authority
             )
@@ -1234,26 +1137,27 @@ package final class WebInspectorContext {
     private func releaseReturnedRuntimeObjects(
         _ objects: [Runtime.RemoteObject],
         authority: RuntimeObject.Authority
-    ) async {
+    ) {
         var ids = Set(objects.compactMap(\.id))
         ids.formUnion(objects.compactMap(\.classPrototypeID))
-        await releaseReturnedRuntimeIDs(ids, authority: authority)
+        releaseReturnedRuntimeIDs(ids, authority: authority)
     }
 
     private func releaseReturnedRuntimeIDs(
         _ objectIDs: Set<Runtime.RemoteObject.ID>,
         authority: RuntimeObject.Authority
-    ) async {
-        guard currentPageGeneration == authority.pageGeneration,
-              let page = currentPage else {
-            return
-        }
-        for objectID in objectIDs {
-            guard runtimeStore.object(for: .init(remote: objectID)) == nil else { continue }
-            // Object groups are target-local, so each scoped ID must route its
-            // own cleanup. A retired target may reject cleanup; the authority
-            // error remains the command result in that case.
-            try? await page.runtime.releaseObject(objectID)
+    ) {
+        guard !objectIDs.isEmpty, let page = currentPage else { return }
+        // The transport rejects sends from a cancelled task. A release can
+        // itself wait indefinitely, so the caller must not wait for it.
+        Task { [weak self] in
+            for objectID in objectIDs {
+                guard self?.currentPageGeneration == authority.pageGeneration else { return }
+                guard self?.runtimeStore.object(for: .init(remote: objectID)) == nil else { continue }
+                // Each handle carries its own target scope. A retired target
+                // can reject cleanup without changing the command result.
+                try? await page.runtime.releaseObject(objectID)
+            }
         }
     }
 
@@ -1315,7 +1219,7 @@ package final class WebInspectorContext {
         cancelFrameDocumentLoadTasks()
         styleEditor.invalidateRefresh()
         styleEditor.cancelToggleOperations()
-        stopEventPumps()
+        stopEventPump()
         pendingInspectedNodeID = nil
         isElementPickerEnabled = false
         currentPage = nil
@@ -1478,6 +1382,7 @@ package final class WebInspectorContext {
         on target: WebInspectorTarget,
         generation: Int
     ) async throws {
+        guard let progress = eventPump?.progress else { throw CancellationError() }
         let storeGeneration = networkRequestStore.generation
         networkResourceTreeError = nil
         while !Task.isCancelled, isCurrentPageGeneration(generation) {
@@ -1498,7 +1403,7 @@ package final class WebInspectorContext {
                 if case .failed = state { throw error }
                 return
             }
-            guard await waitForOrderedEvents(through: reply.receivedSequence),
+            guard await progress.wait(through: reply.receivedSequence),
                   !Task.isCancelled,
                   isCurrentPageGeneration(generation) else {
                 throw CancellationError()
@@ -1529,6 +1434,7 @@ package final class WebInspectorContext {
         on target: WebInspectorTarget,
         loadID: UInt64
     ) async throws -> DOMDocumentLoadResult {
+        guard let progress = eventPump?.progress else { throw CancellationError() }
         while true {
             guard Task.isCancelled == false,
                   domDocumentLoad.isCurrent(loadID) else {
@@ -1555,9 +1461,7 @@ package final class WebInspectorContext {
                 domDocumentLoad.abandonBootstrap(loadID: loadID, bootstrapID: bootstrapID)
                 throw CancellationError()
             }
-            guard await waitForOrderedEvents(
-                through: reply.receivedSequence
-            ) else {
+            guard await progress.wait(through: reply.receivedSequence) else {
                 domDocumentLoad.abandonBootstrap(loadID: loadID, bootstrapID: bootstrapID)
                 throw CancellationError()
             }
@@ -1665,122 +1569,65 @@ package final class WebInspectorContext {
         }
     }
 
-    private func subscribe(
-        to target: WebInspectorTarget,
-        beforeValidation: (@Sendable () async -> Void)? = nil
-    ) async {
-        stopEventPumps()
-        let subscriptionGeneration = orderedEventSubscriptionGeneration
-        let feed = await target.orderedEventFeed()
+    private func subscribe(to target: WebInspectorTarget) async {
+        stopEventPump()
         let pump = WebInspectorEventPump(
-            stream: feed.events,
-            apply: { [weak self, target] sequencedEvent in
-                guard let self else { return }
-                await self.applyOrderedEvent(
-                    sequencedEvent,
-                    target: target,
-                    subscriptionGeneration: subscriptionGeneration,
-                    beforeWatermarkUpdate: nil
-                )
+            apply: { [weak self] event, sequence in
+                self?.apply(event, on: target, sequence: sequence)
             },
             onFailure: { [weak self] error in
-                guard let self else { return }
-                self.handleOrderedEventStreamFailure(
-                    error,
-                    subscriptionGeneration: subscriptionGeneration
-                )
+                self?.handleOrderedEventStreamFailure(error)
             }
         )
-        if let beforeValidation {
-            await beforeValidation()
-        }
-        guard subscriptionGeneration == orderedEventSubscriptionGeneration else {
-            pump.stop()
-            return
-        }
-        precondition(
-            feed.initialSequence >= lastOrderedEventSequence,
-            "Ordered event feed moved backwards."
-        )
-        lastOrderedEventSequence = feed.initialSequence
-        eventPumps = [pump]
+        eventPump = pump
+        let feed = await target.orderedEventFeed()
+        pump.start(feed)
     }
 
-    private func handleOrderedEventStreamFailure(
-        _ error: any Error,
-        subscriptionGeneration: UInt64
-    ) {
-        guard subscriptionGeneration == orderedEventSubscriptionGeneration else {
-            return
-        }
-        stopEventPumps()
+    private func handleOrderedEventStreamFailure(_ error: any Error) {
+        stopEventPump()
         startupTask?.cancel()
         currentPageRetargetTask?.cancel()
         currentPageCleanupTask?.cancel()
         documentReloadTask?.cancel()
         domDocumentLoad.cancel()
-
-        if let proxyError = error as? WebInspectorProxyError {
-            fail(proxyError)
-        } else {
-            fail(.disconnected("Ordered event stream failed: \(error)"))
-        }
+        fail(error as? WebInspectorProxyError ?? .disconnected("Ordered event stream failed: \(error)"))
     }
 
-    private func stopEventPumps() {
-        orderedEventSubscriptionGeneration += 1
-        for pump in eventPumps {
-            pump.stop()
-        }
-        eventPumps = []
+    private func stopEventPump() {
+        eventPump?.stop()
+        eventPump = nil
         domDocumentLoad.abandonBootstrap()
-        resolveOrderedEventWaiters(reachedBoundary: false)
     }
 
-    private func applyOrderedEvent(
-        _ sequencedEvent: WebInspectorProxyOrderedEvent,
-        target: WebInspectorTarget,
-        subscriptionGeneration: UInt64,
-        beforeWatermarkUpdate: (@Sendable () async -> Void)?
-    ) async {
-        guard subscriptionGeneration == orderedEventSubscriptionGeneration else {
-            return
-        }
-        precondition(
-            sequencedEvent.sequence > lastOrderedEventSequence,
-            "Ordered event sequence must increase monotonically."
-        )
-        if let event = sequencedEvent.event {
-            switch event {
-            case let .targetLifecycle(value):
+    private func apply(
+        _ event: WebInspectorProxyEvent,
+        on target: WebInspectorTarget,
+        sequence: UInt64
+    ) {
+        switch event {
+        case let .targetLifecycle(value):
+            apply(value)
+        case let .dom(value):
+            if case .documentUpdated = value {
                 apply(value)
-            case let .dom(value):
-                if case .documentUpdated = value {
-                    apply(value)
-                } else if domDocumentLoad.buffer(value) == false {
-                    apply(value)
-                }
-            case let .css(value):
+            } else if domDocumentLoad.buffer(value) == false {
                 apply(value)
-            case let .network(value):
-                apply(value)
-            case let .console(value):
-                apply(value.event, targetID: value.targetID, receivedSequence: sequencedEvent.sequence)
-            case let .runtime(value):
-                apply(value, targetID: target.id)
-            case let .inspector(value):
-                resolveInspectorInspectEvent(value, on: target)
             }
-            recordEventPumpAppliedForTesting()
+        case let .css(value):
+            apply(value)
+        case let .network(value):
+            apply(value)
+        case let .console(value):
+            apply(value.event, targetID: value.targetID, receivedSequence: sequence)
+        case let .runtime(value):
+            apply(value, targetID: target.id)
+        case let .inspector(value):
+            resolveInspectorInspectEvent(value, on: target)
         }
-        if let beforeWatermarkUpdate {
-            await beforeWatermarkUpdate()
-        }
-        guard subscriptionGeneration == orderedEventSubscriptionGeneration else {
-            return
-        }
-        lastOrderedEventSequence = sequencedEvent.sequence
-        resolveReachedOrderedEventWaiters()
+        #if DEBUG
+        appliedEventsForTesting.advance(to: appliedEventsForTesting.sequence + 1)
+        #endif
     }
 
     private func resolveInspectorInspectEvent(
@@ -1803,72 +1650,6 @@ package final class WebInspectorContext {
             }
             self.apply(event)
         }
-    }
-
-    private func waitForOrderedEvents(
-        through sequence: UInt64,
-        waiterRegistered: (@Sendable () -> Void)? = nil
-    ) async -> Bool {
-        guard lastOrderedEventSequence < sequence else {
-            return true
-        }
-        return await withCheckedContinuation { continuation in
-            orderedEventWaiters.append(OrderedEventWaiter(
-                sequence: sequence,
-                continuation: continuation
-            ))
-            waiterRegistered?()
-        }
-    }
-
-    private func resolveReachedOrderedEventWaiters() {
-        var pending: [OrderedEventWaiter] = []
-        for waiter in orderedEventWaiters {
-            if waiter.sequence <= lastOrderedEventSequence {
-                waiter.continuation.resume(returning: true)
-            } else {
-                pending.append(waiter)
-            }
-        }
-        orderedEventWaiters = pending
-    }
-
-    private func resolveOrderedEventWaiters(reachedBoundary: Bool) {
-        let waiters = orderedEventWaiters
-        orderedEventWaiters = []
-        for waiter in waiters {
-            waiter.continuation.resume(returning: reachedBoundary)
-        }
-    }
-
-    private func recordEventPumpAppliedForTesting() {
-        #if DEBUG
-        eventPumpAppliedSequenceForTestingStorage &+= 1
-        let completedWaiterIDs = eventPumpAppliedWaitersForTesting.compactMap { id, waiter in
-            eventPumpAppliedSequenceForTestingStorage >= waiter.minimumSequence ? id : nil
-        }
-        for waiterID in completedWaiterIDs {
-            resolveEventPumpAppliedWaiterForTesting(id: waiterID, result: true)
-        }
-        #endif
-    }
-
-    private func resolveEventPumpAppliedWaitersForTesting(result: Bool) {
-        #if DEBUG
-        let waiterIDs = Array(eventPumpAppliedWaitersForTesting.keys)
-        for waiterID in waiterIDs {
-            resolveEventPumpAppliedWaiterForTesting(id: waiterID, result: result)
-        }
-        #endif
-    }
-
-    private func resolveEventPumpAppliedWaiterForTesting(id: UInt64, result: Bool) {
-        #if DEBUG
-        guard let waiter = eventPumpAppliedWaitersForTesting.removeValue(forKey: id) else {
-            return
-        }
-        waiter.continuation.resume(returning: result)
-        #endif
     }
 
     private func clearSelectionIfDeleted(

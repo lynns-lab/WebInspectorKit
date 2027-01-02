@@ -719,6 +719,7 @@ extension WebInspectorTestBackend: WebInspectorProxyBackend {
     package func dispatchCommand<Payload: WebInspectorProxyCommandPayload>(
         _ command: WebInspectorProxyCommand<Payload>
     ) async throws -> Payload.Result {
+        try Task.checkCancellation()
         let recordedCommand = RecordedCommand(command: command)
         commands.append(recordedCommand)
         resolveRecordedCommandWaiters()

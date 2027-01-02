@@ -55,12 +55,13 @@ func malformedKnownOrderedEventFailsAttachedContext() async throws {
     )
     #expect(await context.waitForEventPumpAppliedSequenceForTesting(after: retargetBoundary))
     let retargetTask = try #require(context.currentPageRetargetTaskForTesting())
-    let subscriptionBeforeFailure = context.orderedEventSubscriptionStateForTesting
+    let pump = try #require(context.eventPump)
+    let sequenceBeforeFailure = pump.progress.sequence
     let appliedBeforeFailure = context.eventPumpAppliedSequenceForTesting
     let boundaryRegistration = ReplyPromise<Void>()
     let boundaryWaiter = Task { @MainActor in
-        await context.waitForOrderedEventsForTesting(
-            through: subscriptionBeforeFailure.sequence + 1,
+        await pump.progress.wait(
+            through: sequenceBeforeFailure + 1,
             registration: boundaryRegistration
         )
     }
@@ -87,31 +88,23 @@ func malformedKnownOrderedEventFailsAttachedContext() async throws {
     #expect(context.currentPageRetargetTaskForTesting() == nil)
     #expect(context.currentPageForTesting?.id == target.id)
     #expect(context.dom.rootNode?.id == DOMNode.ID(DOM.Node.ID("decode-failure-root")))
-    let subscriptionAfterFailure = context.orderedEventSubscriptionStateForTesting
-    #expect(subscriptionAfterFailure.generation == subscriptionBeforeFailure.generation + 1)
-    #expect(subscriptionAfterFailure.sequence == subscriptionBeforeFailure.sequence)
+    #expect(context.eventPump == nil)
+    #expect(pump.progress.sequence == sequenceBeforeFailure)
     #expect(context.eventPumpAppliedSequenceForTesting == appliedBeforeFailure)
-    await context.applyOrderedEventForTesting(
+    pump.receive(
         WebInspectorProxyOrderedEvent(
-            sequence: subscriptionBeforeFailure.sequence + 1,
+            sequence: sequenceBeforeFailure + 1,
             event: .network(.dataReceived(
                 id: Network.Request.ID("stale-after-failure"),
                 dataLength: 1,
                 encodedDataLength: 1,
                 timestamp: 4
             ))
-        ),
-        target: target,
-        subscriptionGeneration: subscriptionBeforeFailure.generation
+        )
     )
+    pump.stop(throwing: WebInspectorProxyError.disconnected("stale failure callback"))
     #expect(context.eventPumpAppliedSequenceForTesting == appliedBeforeFailure)
-    #expect(context.orderedEventSubscriptionStateForTesting == subscriptionAfterFailure)
-    context.handleOrderedEventStreamFailureForTesting(
-        WebInspectorProxyError.disconnected("stale failure callback"),
-        subscriptionGeneration: subscriptionBeforeFailure.generation
-    )
-    #expect(context.eventPumpAppliedSequenceForTesting == appliedBeforeFailure)
-    #expect(context.orderedEventSubscriptionStateForTesting == subscriptionAfterFailure)
+    #expect(pump.progress.sequence == sequenceBeforeFailure)
     #expect(context.state == failedState)
     #expect(await backend.isDetached())
 }
@@ -249,78 +242,92 @@ func unresolvedInspectorInspectDoesNotBlockOrderedModelEvents() async throws {
 
 @MainActor
 @Test
-func supersededOrderedPumpCallbackIsIgnoredBeforeSequenceValidation() async throws {
+func cancellingAnOrderedEventWaitLeavesOtherReadersRunning() async throws {
     let runtime = try await WebInspectorProxyTestRuntime.start()
     let (target, context) = try await startContext(runtime: runtime)
-    let supersededState = context.orderedEventSubscriptionStateForTesting
+    let progress = try #require(context.eventPump?.progress)
+    let next = progress.sequence + 1
+    let firstReady = ReplyPromise<Void>()
+    var messagesAtCleanup: [String]?
+    let first = Task {
+        await progress.wait(through: next, registration: firstReady) {
+            messagesAtCleanup = context.console.messages.map(\.text)
+        }
+    }
+    let secondReady = ReplyPromise<Void>()
+    let second = Task { await progress.wait(through: next, registration: secondReady) }
+    try await firstReady.value()
+    try await secondReady.value()
+    first.cancel()
+    #expect(await first.value == false)
+    #expect(messagesAtCleanup == nil)
+    await runtime.backend.emit(.messageAdded(Console.Message(
+        source: Console.Source(rawValue: "console-api"),
+        level: Console.Level(rawValue: "log"),
+        text: "before the reply"
+    )), target: target)
+    #expect(await second.value)
+    #expect(messagesAtCleanup == ["before the reply"])
+}
+
+@MainActor
+@Test
+func supersededOrderedPumpCallbackIsIgnoredBeforeSequenceValidation() async throws {
+    let runtime = try await WebInspectorProxyTestRuntime.start()
+    let (_, context) = try await startContext(runtime: runtime)
+    let pump = try #require(context.eventPump)
 
     await enqueueDomainDisableReplies(on: runtime.backend)
     await context.stop()
-    #expect(context.orderedEventSubscriptionStateForTesting.generation != supersededState.generation)
+    pump.receive(WebInspectorProxyOrderedEvent(sequence: pump.progress.sequence, event: nil))
 
-    await context.applyOrderedEventForTesting(
-        WebInspectorProxyOrderedEvent(sequence: supersededState.sequence, event: nil),
-        target: target,
-        subscriptionGeneration: supersededState.generation
-    )
     #expect(context.state == .detached)
+    #expect(await pump.progress.wait(through: pump.progress.sequence) == false)
 }
 
 @MainActor
 @Test
 func supersededOrderedPumpCannotAdvanceWatermarkAfterReentrantApply() async throws {
     let runtime = try await WebInspectorProxyTestRuntime.start()
-    let (target, context) = try await startContext(runtime: runtime)
-    let originalState = context.orderedEventSubscriptionStateForTesting
-    let gate = WebInspectorTestGate()
-    let suspensionProbe = CancellationProbe()
-    let applyTask = Task {
-        await context.applyOrderedEventForTesting(
-            WebInspectorProxyOrderedEvent(sequence: originalState.sequence + 1, event: nil),
-            target: target,
-            subscriptionGeneration: originalState.generation,
-            beforeWatermarkUpdate: {
-                suspensionProbe.markStarted()
-                await gate.wait()
-            }
-        )
+    let (_, context) = try await startContext(runtime: runtime)
+    let pump = try #require(context.eventPump)
+    let sequence = pump.progress.sequence
+    withObservationTracking {
+        _ = context.console.messages
+    } onChange: {
+        MainActor.assumeIsolated { pump.stop() }
     }
-    try await suspensionProbe.waitUntilStarted()
 
-    await enqueueDomainDisableReplies(on: runtime.backend)
-    await context.stop()
-    await gate.open()
-    await applyTask.value
+    pump.receive(WebInspectorProxyOrderedEvent(
+        sequence: sequence + 1,
+        event: .console(Console.TargetedEvent(
+            event: .messageAdded(Console.Message(
+                source: Console.Source(rawValue: "console-api"),
+                level: Console.Level(rawValue: "log"),
+                text: "last message"
+            )),
+            targetID: nil
+        ))
+    ))
 
-    #expect(context.orderedEventSubscriptionStateForTesting.sequence == originalState.sequence)
-    #expect(context.state == .detached)
+    #expect(context.console.messages.first?.text == "last message")
+    #expect(pump.progress.isFinished)
+    #expect(pump.progress.sequence == sequence)
 }
 
 @MainActor
 @Test
 func supersededOrderedFeedSubscriptionReleasesItsProducer() async throws {
     let runtime = try await WebInspectorProxyTestRuntime.start()
-    let (target, context) = try await startContext(runtime: runtime)
-    let gate = WebInspectorTestGate()
-    let suspensionProbe = CancellationProbe()
-    let subscribeTask = Task {
-        await context.subscribeForTesting(
-            to: target,
-            beforeValidation: {
-                suspensionProbe.markStarted()
-                await gate.wait()
-            }
-        )
-    }
-    try await suspensionProbe.waitUntilStarted()
-
-    await enqueueDomainDisableReplies(on: runtime.backend)
-    await context.stop()
-    await gate.open()
-    await subscribeTask.value
-
+    let target = try await runtime.proxy.waitForCurrentPage()
+    let pump = WebInspectorEventPump(
+        apply: { _, _ in Issue.record("The stopped feed delivered an event.") },
+        onFailure: { _ in Issue.record("The stopped feed reported a failure.") }
+    )
+    let feed = await target.orderedEventFeed()
+    pump.stop()
+    pump.start(feed)
     try await runtime.backend.waitForNoOrderedEventSubscribers(for: target)
-    #expect(context.state == .detached)
 }
 
 @MainActor
@@ -917,7 +924,8 @@ func restartSynchronouslyRejectsSupersededOrderedEventsAcrossDomains() async thr
     #expect(oldRuntimeContext.id == RuntimeContext.ID(oldRuntimeID))
     #expect(await networkChanges.next() == .inserted([oldRequest]))
 
-    let supersededSubscription = context.orderedEventSubscriptionStateForTesting
+    let oldPump = try #require(context.eventPump)
+    let previousSequence = oldPump.progress.sequence
     let appliedBaseline = context.eventPumpAppliedSequenceForTesting
     #expect(await runtime.backend.activeOrderedEventSubscriberCount(for: target) == 1)
     let disableGate = WebInspectorTestGate()
@@ -927,9 +935,9 @@ func restartSynchronouslyRejectsSupersededOrderedEventsAcrossDomains() async thr
 
     context.start()
     let restartTask = try #require(context.startupTaskForTesting())
-    let linearizedSubscription = context.orderedEventSubscriptionStateForTesting
-    #expect(linearizedSubscription.generation == supersededSubscription.generation + 1)
-    #expect(linearizedSubscription.sequence == supersededSubscription.sequence)
+    #expect(context.eventPump == nil)
+    #expect(oldPump.progress.isFinished)
+    #expect(oldPump.progress.sequence == previousSequence)
     #expect(context.network.requests.isEmpty)
     #expect(context.registeredRequest(forProxyID: oldRequestID) == nil)
     #expect(await networkChanges.next() == .removedAll)
@@ -972,17 +980,11 @@ func restartSynchronouslyRejectsSupersededOrderedEventsAcrossDomains() async thr
         .css(.mediaQueryResultChanged),
     ]
     for event in staleEvents {
-        await context.applyOrderedEventForTesting(
-            WebInspectorProxyOrderedEvent(
-                sequence: supersededSubscription.sequence,
-                event: event
-            ),
-            target: target,
-            subscriptionGeneration: supersededSubscription.generation
-        )
+        oldPump.receive(WebInspectorProxyOrderedEvent(sequence: previousSequence, event: event))
     }
 
-    #expect(context.orderedEventSubscriptionStateForTesting == linearizedSubscription)
+    #expect(context.eventPump == nil)
+    #expect(oldPump.progress.sequence == previousSequence)
     #expect(context.eventPumpAppliedSequenceForTesting == appliedBaseline)
     #expect(context.network.requests.isEmpty)
     #expect(context.registeredRequest(forProxyID: staleRequestID) == nil)
@@ -1051,9 +1053,9 @@ func restartSynchronouslyRejectsSupersededOrderedEventsAcrossDomains() async thr
         after: freshCSSAppliedBaseline
     ))
 
-    let freshSubscription = context.orderedEventSubscriptionStateForTesting
-    #expect(freshSubscription.generation == linearizedSubscription.generation + 1)
-    #expect(freshSubscription.sequence > supersededSubscription.sequence)
+    let newPump = try #require(context.eventPump)
+    #expect(newPump !== oldPump)
+    #expect(newPump.progress.sequence > previousSequence)
     let freshRequest = try #require(context.registeredRequest(forProxyID: freshRequestID))
     #expect(context.network.requests == [freshRequest])
     #expect(await networkChanges.next() == .inserted([freshRequest]))
