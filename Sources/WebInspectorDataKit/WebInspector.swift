@@ -76,14 +76,15 @@ public final class WebInspector {
     }
 
     package init(context: WebInspectorContext) {
-        let attachment = WebInspectorAttachment(following: context)
+        let attachment = WebInspectorAttachment(context: context)
         self.attachment = attachment
-        dom = DOMInspector(attachment: attachment)
-        css = CSSInspector(attachment: attachment)
-        network = NetworkInspector(attachment: attachment)
-        console = ConsoleInspector(attachment: attachment)
-        runtime = RuntimeInspector(attachment: attachment)
-        page = PageInspector(attachment: attachment)
+        let scope = WebInspectorDomainScope.following(attachment)
+        dom = DOMInspector(scope: scope)
+        css = CSSInspector(scope: scope)
+        network = NetworkInspector(scope: scope)
+        console = ConsoleInspector(scope: scope)
+        runtime = RuntimeInspector(scope: scope)
+        page = PageInspector(scope: scope)
     }
 
     deinit {

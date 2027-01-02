@@ -34,34 +34,20 @@ final class WebInspectorAttachment {
     @ObservationIgnored var contextDidChange: (@MainActor () -> Void)?
     /// What the latest call asked for, until that call has been applied.
     private var requestedState: WebInspector.State?
-    private var attachFailure: WebInspectorProxyError?
+    private var attachFailure: (any Error)?
 
-    /// The relays that carry collection changes across attachments, or `nil`
-    /// for an attachment that stays with one context.
-    @ObservationIgnored private let spanningChanges: (
-        requests: WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<NetworkRequest>>,
-        messages: WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<ConsoleMessage>>
-    )?
+    private let requests = WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<NetworkRequest>>()
+    private let messages = WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<ConsoleMessage>>()
     @ObservationIgnored private var container: WebInspectorContainer?
     @ObservationIgnored private var pendingRequest: Request?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var runningAttach: Task<WebInspectorContainer, any Error>?
     @ObservationIgnored private var lastAppliedRequestID: UInt64 = 0
-    @ObservationIgnored private var lastAttachError: (any Error)?
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// Creates an attachment that stays with `context`, for the domain
-    /// objects of a context that no inspector owns.
     init(context: WebInspectorContext) {
         self.context = context
-        spanningChanges = nil
-    }
-
-    /// Creates the attachment of an inspector.
-    init(following context: WebInspectorContext) {
-        self.context = context
-        spanningChanges = (WebInspectorAsyncStreamRelay(), WebInspectorAsyncStreamRelay())
-        mirrorCollectionChanges(of: context)
+        context.setCollectionChangeMirrors(requests: requests, messages: messages)
     }
 
     var state: WebInspector.State {
@@ -69,7 +55,8 @@ final class WebInspectorAttachment {
             return requestedState
         }
         if let attachFailure {
-            return .failed(attachFailure)
+            return .failed(attachFailure as? WebInspectorProxyError
+                ?? .disconnected(String(describing: attachFailure)))
         }
         switch context.state {
         case .attaching:
@@ -84,11 +71,11 @@ final class WebInspectorAttachment {
     }
 
     var requestChanges: AsyncStream<WebInspectorCollectionChange<NetworkRequest>> {
-        spanningChanges?.requests.makeStream() ?? context.networkRequestChanges
+        requests.makeStream()
     }
 
     var messageChanges: AsyncStream<WebInspectorCollectionChange<ConsoleMessage>> {
-        spanningChanges?.messages.makeStream() ?? context.consoleMessageChanges
+        messages.makeStream()
     }
 
     // MARK: Calls
@@ -146,8 +133,8 @@ final class WebInspectorAttachment {
         guard requestCount == id, lastAppliedRequestID == id else {
             return false
         }
-        if let lastAttachError {
-            throw lastAttachError
+        if let attachFailure {
+            throw attachFailure
         }
         return true
     }
@@ -172,7 +159,6 @@ final class WebInspectorAttachment {
         pendingRequest = Request(id: requestCount, kind: kind)
         inspectedWebView = webView
         attachFailure = nil
-        lastAttachError = nil
         switch kind {
         case .attach:
             requestedState = .attaching
@@ -228,9 +214,7 @@ final class WebInspectorAttachment {
                     }
                     replaceContext(.detached())
                     WebInspectorDataKitLog.error("Attaching failed: \(String(describing: error))")
-                    lastAttachError = error
-                    attachFailure = (error as? WebInspectorProxyError)
-                        ?? .disconnected(String(describing: error))
+                    attachFailure = error
                 }
             }
             lastAppliedRequestID = request.id
@@ -278,26 +262,15 @@ final class WebInspectorAttachment {
         previousContext.setCollectionChangeMirrors(requests: nil, messages: nil)
         context = newContext
         previousContext.transferTreeStates(to: newContext)
-        if let spanningChanges {
-            spanningChanges.requests.yield(.removedAll)
-            spanningChanges.messages.yield(.removedAll)
-            mirrorCollectionChanges(of: newContext)
-            let requests = newContext.networkRequests
-            if requests.isEmpty == false {
-                spanningChanges.requests.yield(.inserted(requests))
-            }
-            let messages = newContext.consoleMessages
-            if messages.isEmpty == false {
-                spanningChanges.messages.yield(.inserted(messages))
-            }
+        newContext.setCollectionChangeMirrors(requests: requests, messages: messages)
+        requests.yield(.removedAll)
+        messages.yield(.removedAll)
+        if !newContext.networkRequests.isEmpty {
+            requests.yield(.inserted(newContext.networkRequests))
+        }
+        if !newContext.consoleMessages.isEmpty {
+            messages.yield(.inserted(newContext.consoleMessages))
         }
         contextDidChange?()
-    }
-
-    private func mirrorCollectionChanges(of context: WebInspectorContext) {
-        context.setCollectionChangeMirrors(
-            requests: spanningChanges?.requests,
-            messages: spanningChanges?.messages
-        )
     }
 }

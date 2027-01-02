@@ -2,34 +2,20 @@ import Foundation
 import WebKit
 import WebInspectorProxyKit
 
-/// A DataKit inspection container attached to one proxy connection.
-///
-/// `WebInspectorContainer` owns the underlying `WebInspectorProxy` and vends
-/// context objects that preserve DOM, Network, Console, Runtime, and CSS model
-/// identity.
-///
-/// Example:
-///
-/// ```swift
-/// let container = try await WebInspectorContainer(attachingTo: webView)
-/// let context = container.mainContext
-///
-/// let tree = context.dom.treeController()
-/// render(tree.snapshot)
-///
-/// await container.close()
-/// ```
-package final class WebInspectorContainer: @unchecked Sendable {
+/// Owns one proxy connection and the domain leases shared by its contexts.
+/// An attachment can be superseded before it needs to start its main context.
+@MainActor
+package final class WebInspectorContainer {
     let proxy: WebInspectorProxy
     let domainEnablement: WebInspectorDomainEnablementRegistry
 
-    @MainActor private var _mainContext: WebInspectorContext?
+    private var _mainContext: WebInspectorContext?
 
     /// The main-actor context for UIKit/AppKit clients.
     ///
     /// The context is created lazily and starts observing the inspected page
     /// when first accessed.
-    @MainActor package var mainContext: WebInspectorContext {
+    package var mainContext: WebInspectorContext {
         if let context = _mainContext {
             return context
         }
@@ -46,7 +32,6 @@ package final class WebInspectorContainer: @unchecked Sendable {
     }
 
     /// Attaches to a web view and creates a container for the resulting proxy.
-    @MainActor
     package convenience init(
         attachingTo webView: WKWebView,
         configuration: WebInspectorProxy.Configuration = .init()
@@ -57,12 +42,7 @@ package final class WebInspectorContainer: @unchecked Sendable {
 
     /// Stops the main context and closes the underlying proxy connection.
     package func close() async {
-        await stopMainContext()
-        await proxy.close()
-    }
-
-    @MainActor
-    private func stopMainContext() async {
         await _mainContext?.stop()
+        await proxy.close()
     }
 }

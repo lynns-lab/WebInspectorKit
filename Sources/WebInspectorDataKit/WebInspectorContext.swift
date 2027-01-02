@@ -984,11 +984,11 @@ package final class WebInspectorContext {
         consoleStore.changeMirror = messages
     }
 
-    package var networkRequests: [NetworkRequest] {
+    var networkRequests: [NetworkRequest] {
         networkRequestStore.requests
     }
 
-    package var networkRequestChanges: AsyncStream<WebInspectorCollectionChange<NetworkRequest>> {
+    var networkRequestChanges: AsyncStream<WebInspectorCollectionChange<NetworkRequest>> {
         networkRequestStore.changes
     }
 
@@ -997,11 +997,11 @@ package final class WebInspectorContext {
         observer.consoleMessagesDidChange(.inserted(consoleStore.messages))
     }
 
-    package var consoleMessages: [ConsoleMessage] {
+    var consoleMessages: [ConsoleMessage] {
         consoleStore.messages
     }
 
-    package var consoleMessageChanges: AsyncStream<WebInspectorCollectionChange<ConsoleMessage>> {
+    var consoleMessageChanges: AsyncStream<WebInspectorCollectionChange<ConsoleMessage>> {
         consoleStore.changes
     }
 

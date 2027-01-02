@@ -191,6 +191,30 @@ func collectionChangesContinueAcrossAttachments() async throws {
 
 @MainActor
 @Test
+func fixedDomainsOutliveTheInspectorsChangeStreams() async throws {
+    let context = WebInspectorContext.preview()
+    var inspector: WebInspector? = WebInspector(context: context)
+    var requests = try #require(inspector?.network.requestChanges).makeAsyncIterator()
+    var messages = try #require(inspector?.console.messageChanges).makeAsyncIterator()
+    var localRequests = context.network.requestChanges.makeAsyncIterator()
+    var localMessages = context.console.messageChanges.makeAsyncIterator()
+
+    inspector = nil
+    applyFinishedRequest("local", to: context)
+    context.apply(.messageAdded(Console.Message(
+        source: Console.Source(rawValue: "console-api"),
+        level: Console.Level(rawValue: "log"),
+        text: "local"
+    )))
+
+    #expect(await requests.next() == nil)
+    #expect(await messages.next() == nil)
+    #expect(await localRequests.next() == .inserted(context.network.requests))
+    #expect(await localMessages.next() == .inserted(context.console.messages))
+}
+
+@MainActor
+@Test
 func domainStateIsObservableAcrossAttachments() async throws {
     let first = WebInspectorContext.preview()
     first.seedDOMDocument(DOM.Node(id: DOM.Node.ID("first-document"), nodeType: 9, nodeName: "#document"))

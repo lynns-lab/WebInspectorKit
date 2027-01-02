@@ -1,6 +1,21 @@
 import Foundation
 import WebInspectorProxyKit
 
+/// Public domains follow an inspector. A built-in tab stays on the context
+/// it was created for, even while a new attachment is replacing it.
+@MainActor
+enum WebInspectorDomainScope {
+    case following(WebInspectorAttachment)
+    case fixed(WebInspectorContext)
+
+    var context: WebInspectorContext {
+        switch self {
+        case let .following(attachment): attachment.context
+        case let .fixed(context): context
+        }
+    }
+}
+
 /// Controls how DOM selection changes should be revealed to UI tree views.
 public enum DOMRevealPolicy: Sendable, Hashable {
     /// Do not reveal or select the node.
@@ -22,14 +37,14 @@ public enum DOMRevealPolicy: Sendable, Hashable {
 /// same identifier. See <doc:ModelRegistrationLifetimes>.
 @MainActor
 public final class DOMInspector {
-    private let attachment: WebInspectorAttachment
+    private let scope: WebInspectorDomainScope
 
-    init(attachment: WebInspectorAttachment) {
-        self.attachment = attachment
+    init(scope: WebInspectorDomainScope) {
+        self.scope = scope
     }
 
     private var context: WebInspectorContext {
-        attachment.context
+        scope.context
     }
 
     /// The root node of the current document, if one is loaded.
@@ -176,14 +191,14 @@ public final class DOMInspector {
 /// The CSS styles of DOM nodes and the commands that edit them.
 @MainActor
 public final class CSSInspector {
-    private let attachment: WebInspectorAttachment
+    private let scope: WebInspectorDomainScope
 
-    init(attachment: WebInspectorAttachment) {
-        self.attachment = attachment
+    init(scope: WebInspectorDomainScope) {
+        self.scope = scope
     }
 
     private var context: WebInspectorContext {
-        attachment.context
+        scope.context
     }
 
     /// Returns the observable styles of an element, selecting it first.
@@ -263,14 +278,14 @@ public final class CSSInspector {
 /// Domain operation surface for page-level commands.
 @MainActor
 public final class PageInspector {
-    private let attachment: WebInspectorAttachment
+    private let scope: WebInspectorDomainScope
 
-    init(attachment: WebInspectorAttachment) {
-        self.attachment = attachment
+    init(scope: WebInspectorDomainScope) {
+        self.scope = scope
     }
 
     private var context: WebInspectorContext {
-        attachment.context
+        scope.context
     }
 
     /// Reloads the inspected page.
@@ -285,23 +300,23 @@ public final class PageInspector {
 /// that evaluate JavaScript and read remote objects.
 @MainActor
 public final class RuntimeInspector {
-    private let attachment: WebInspectorAttachment
+    private let scope: WebInspectorDomainScope
     private let owner: RuntimeModelStore.ObjectOwner
 
-    init(attachment: WebInspectorAttachment) {
-        self.attachment = attachment
+    init(scope: WebInspectorDomainScope) {
+        self.scope = scope
         owner = .client
     }
 
     package init(consoleContext: WebInspectorContext) {
-        attachment = WebInspectorAttachment(context: consoleContext)
+        scope = .fixed(consoleContext)
         owner = .presentation(UUID())
     }
 
     deinit {
         guard case .presentation = owner else { return }
-        performInspectorCleanup { [attachment, owner] in
-            attachment.context.releaseRuntimeObjects(ownedBy: owner)
+        performInspectorCleanup { [scope, owner] in
+            scope.context.releaseRuntimeObjects(ownedBy: owner)
         }
     }
 
@@ -311,7 +326,7 @@ public final class RuntimeInspector {
     }
 
     private var context: WebInspectorContext {
-        attachment.context
+        scope.context
     }
 
     /// The Runtime execution contexts known to the current page.
@@ -380,14 +395,14 @@ public final class RuntimeInspector {
 /// Domain operation surface for Network model queries and commands.
 @MainActor
 public final class NetworkInspector {
-    private let attachment: WebInspectorAttachment
+    private let scope: WebInspectorDomainScope
 
-    init(attachment: WebInspectorAttachment) {
-        self.attachment = attachment
+    init(scope: WebInspectorDomainScope) {
+        self.scope = scope
     }
 
     private var context: WebInspectorContext {
-        attachment.context
+        scope.context
     }
 
     /// The recorded network requests, in arrival order.
@@ -408,7 +423,10 @@ public final class NetworkInspector {
     /// Fetching a response body changes ``NetworkRequest/responseBody``
     /// without publishing a change; observe the request or its body for that.
     public var requestChanges: AsyncStream<WebInspectorCollectionChange<NetworkRequest>> {
-        attachment.requestChanges
+        switch scope {
+        case let .following(attachment): attachment.requestChanges
+        case let .fixed(context): context.networkRequestChanges
+        }
     }
 
     /// The failure from the latest initial resource-tree lookup, if any.
@@ -443,14 +461,14 @@ public final class NetworkInspector {
 /// Domain operation surface for Console model queries and commands.
 @MainActor
 public final class ConsoleInspector {
-    private let attachment: WebInspectorAttachment
+    private let scope: WebInspectorDomainScope
 
-    init(attachment: WebInspectorAttachment) {
-        self.attachment = attachment
+    init(scope: WebInspectorDomainScope) {
+        self.scope = scope
     }
 
     private var context: WebInspectorContext {
-        attachment.context
+        scope.context
     }
 
     /// The recorded console messages, in arrival order.
@@ -467,7 +485,10 @@ public final class ConsoleInspector {
     /// as `removedAll`, followed by the insertion of the messages it starts
     /// with.
     public var messageChanges: AsyncStream<WebInspectorCollectionChange<ConsoleMessage>> {
-        attachment.messageChanges
+        switch scope {
+        case let .following(attachment): attachment.messageChanges
+        case let .fixed(context): context.consoleMessageChanges
+        }
     }
 
     /// Returns the registered message for an identifier.
@@ -479,31 +500,31 @@ public final class ConsoleInspector {
 package extension WebInspectorContext {
     /// The DOM domain of this context.
     var dom: DOMInspector {
-        DOMInspector(attachment: WebInspectorAttachment(context: self))
+        DOMInspector(scope: .fixed(self))
     }
 
     /// The CSS domain of this context.
     var css: CSSInspector {
-        CSSInspector(attachment: WebInspectorAttachment(context: self))
+        CSSInspector(scope: .fixed(self))
     }
 
     /// The Network domain of this context.
     var network: NetworkInspector {
-        NetworkInspector(attachment: WebInspectorAttachment(context: self))
+        NetworkInspector(scope: .fixed(self))
     }
 
     /// The Runtime domain of this context.
     var runtime: RuntimeInspector {
-        RuntimeInspector(attachment: WebInspectorAttachment(context: self))
+        RuntimeInspector(scope: .fixed(self))
     }
 
     /// The Console domain of this context.
     var console: ConsoleInspector {
-        ConsoleInspector(attachment: WebInspectorAttachment(context: self))
+        ConsoleInspector(scope: .fixed(self))
     }
 
     /// The Page domain of this context.
     var page: PageInspector {
-        PageInspector(attachment: WebInspectorAttachment(context: self))
+        PageInspector(scope: .fixed(self))
     }
 }
