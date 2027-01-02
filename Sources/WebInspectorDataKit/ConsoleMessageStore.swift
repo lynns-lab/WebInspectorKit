@@ -28,7 +28,7 @@ final class ConsoleMessageStore {
     /// A second relay that receives every change, in the same call that
     /// publishes it. A ``WebInspector`` uses it to keep one change stream
     /// across attachments.
-    @ObservationIgnored var changeMirror: WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<ConsoleMessage>>?
+    @ObservationIgnored weak var changeMirror: WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<ConsoleMessage>>?
 
     init(runtime: RuntimeModelStore) {
         self.runtime = runtime

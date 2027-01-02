@@ -67,7 +67,7 @@ package final class NetworkRequestStore {
     /// A second relay that receives every change, in the same call that
     /// publishes it. A ``WebInspector`` uses it to keep one change stream
     /// across attachments.
-    @ObservationIgnored var changeMirror: WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<NetworkRequest>>?
+    @ObservationIgnored weak var changeMirror: WebInspectorAsyncStreamRelay<WebInspectorCollectionChange<NetworkRequest>>?
 
     init() {
         requests = []
